@@ -1,84 +1,73 @@
 # AIGen
 
-**AIGen** to lokalny panel Next.js do sterowania **ComfyUI** na tej samej maszynie (np. laptop z **NVIDIA RTX 5080**, ~16 GB VRAM). Generowanie obrazów, wideo, galeria outputów i pobieranie modeli — bez wysyłania wag do gita.
+**AIGen** to panel Next.js do sterowania **ComfyUI** na Legionie (RTX 5080, 16 GB VRAM, 64 GB RAM). Generuje obrazy i wideo, pokazuje galerię wyników i stan modeli. Wagi modeli nie trafiają do gita.
 
 Szczegółowa konfiguracja: [docs/studio-setup.md](docs/studio-setup.md).
 
+## Silniki
+
+| Rodzaj | Silnik | Uwagi |
+|--------|--------|-------|
+| Obraz | **FLUX 3 Klein** (domyślny) | 16 kroków, cfg 1, kilka sekund na obraz. Opcja „Rozpisz prompt” (Qwen 3.5 9B) domyślnie włączona |
+| Obraz | **MOSS-Image** | 25 kroków, cfg 2.5, z negatywem, ok. 15 s |
+| Obraz | **Flux.2 Dev** | Najwolniejszy (ok. 1 min). Licencja tylko do użytku niekomercyjnego |
+| Wideo | **LTX-2.5** (domyślny) | Obraz → wideo **z dźwiękiem**, 24 fps, 1–10 s jednym przejściem, rozmiar co 64 px |
+| Wideo | **Wan 2.2** | MoE (high + low noise) + lightx2v 4 kroki, 16 fps, 832×480. Dłuższe filmy w odcinkach po 81 klatek, opcjonalnie RealESRGAN ×2 i RIFE |
+| Wideo | **MiniMax H3** | Chmura, klucz `MINIMAX_API_KEY`, bez ComfyUI |
+
 ## Wymagania
 
-- Windows 11 (zalecane) lub Linux z GPU NVIDIA
-- Sterowniki NVIDIA + PyTorch CUDA zgodne z ComfyUI
-- [ComfyUI](https://github.com/comfyanonymous/ComfyUI) nasłuchujące na `127.0.0.1:8188`
+- ComfyUI 0.49+ z PyTorch CUDA (Legion: Windows, RTX 5080)
+- Custom node Video Helper Suite (`VHS_VideoCombine`) i ComfyUI-Frame-Interpolation (RIFE) dla Wan 2.2
 - Node.js 20+
 
-## Szybki start
+## Szybki start (lokalnie)
 
 ```bash
 git clone https://github.com/MichalKozlowski2017/aigen.git
 cd aigen
 cp .env.example .env.local
-# Uzupełnij COMFYUI_MODELS_DIR i COMFYUI_OUTPUT_DIR (ścieżki do folderów ComfyUI)
 npm ci
+COMFYUI_URL=http://legion-michala:8188 npm run dev
 ```
 
-**Terminal A — ComfyUI (GPU):**
+Otwórz [http://localhost:3000](http://localhost:3000). Pulpit pokazuje, czy ComfyUI odpowiada.
 
-```bash
-python main.py --listen 127.0.0.1 --port 8188
-```
+## Vercel + Tailscale Funnel + Legion
 
-**Terminal B — AIGen:**
+Panel działa na **Vercel**, a ComfyUI na **Legionie**. Łączy je **Tailscale Funnel**: stały adres HTTPS `https://<maszyna>.<tailnet>.ts.net/<sekretna-ścieżka>` wskazujący na `127.0.0.1:8188`, bez otwierania portów w routerze.
 
-```bash
-npm run dev
-```
+1. Na Legionie: ComfyUI na `127.0.0.1:8188` i queue worker. Autostart: [`scripts/legion/`](scripts/legion/README.md) (`start-comfy-stack.ps1`).
+2. Funnel ustawia się raz, np. `tailscale funnel --bg --set-path /<sekretna-ścieżka> http://127.0.0.1:8188`. Adres nie zmienia się po restarcie.
+3. W Vercel ustaw `COMFYUI_URL` (pełny adres razem ze ścieżką, bez ukośnika na końcu) i `STUDIO_PASSWORD`. **Nie** ustawiaj `COMFYUI_MODELS_DIR` ani `COMFYUI_OUTPUT_DIR`: panel czyta modele (`/models/…`) i galerię (indeks `aigen-gallery-index.json` + historia) przez Funnel.
 
-Otwórz [http://localhost:3000](http://localhost:3000) — pulpit pokazuje stan ComfyUI (online/offline).
-
-## Vercel + Cloudflare Tunnel + Legion
-
-Panel możesz hostować na **Vercel**, a **ComfyUI** trzymać na stacjonarnym PC (**Legion**, RTX) — połączenie przez **Cloudflare Tunnel** (HTTPS do `127.0.0.1:8188`, bez otwierania portu w routerze).
-
-1. Na Legionie: ComfyUI na `127.0.0.1:8188` + tunel `cloudflared`. Autostart: [`scripts/legion/`](scripts/legion/README.md) (`start-comfy-stack.ps1`).
-2. W Vercel: Import repozytorium `MichalKozlowski2017/aigen`, ustaw `COMFYUI_URL` (publiczny URL tunelu) i `STUDIO_PASSWORD`. **Nie** ustawiaj `COMFYUI_MODELS_DIR` / `COMFYUI_OUTPUT_DIR` na Vercel — panel czyta modele (`/models/…`) i galerię (indeks `aigen-gallery-index.json` + historia) przez tunel.
-3. Deploy — zdalny dostęp do panelu; generacja działa, gdy Legion, tunel i ComfyUI są online.
-
-**Quick Tunnel** (`*.trycloudflare.com`) zmienia hostname po restarcie — bez domeny użyj auto-publish: [`scripts/legion/publish-comfy-url.ps1`](scripts/legion/publish-comfy-url.ps1) → `POST /api/settings/comfy-url` (sekret `COMFY_URL_UPDATE_SECRET`). Szczegóły: [docs/named-cloudflare-tunnel.md](docs/named-cloudflare-tunnel.md#bez-domeny-auto-sync-quick-tunnel).
-
-**Named Tunnel** (zalecane gdy jest domena): stały hostname, `COMFYUI_URL` raz — [docs/named-cloudflare-tunnel.md](docs/named-cloudflare-tunnel.md). Placeholder: `https://comfy.your-domain.com`.
-
-Szczegóły lokalnego ComfyUI: [docs/studio-setup.md](docs/studio-setup.md).
+Panel dokleja ścieżkę z `COMFYUI_URL` do każdego wywołania (HTTP i WebSocket postępu). W Ustawieniach adres jest pokazany bez ścieżki.
 
 ## Zmienne środowiskowe
 
 | Zmienna | Opis |
 |---------|------|
-| `COMFYUI_URL` | Adres API ComfyUI — lokalnie `http://127.0.0.1:8188`; na Vercel URL tunelu (Named = stały, Quick = override z auto-publish) |
-| `COMFY_URL_UPDATE_SECRET` | Bearer dla `POST /api/settings/comfy-url` (Legion auto-publish). **Wymagany** — `REVALIDATE_SECRET` nie wystarczy |
-| `COMFY_URL_ALLOW_HOSTS` | Opcjonalny allowlist poza `*.trycloudflare.com` (np. Named Tunnel host) |
-| `KV_REST_API_URL` / `KV_REST_API_TOKEN` | Opcjonalnie Vercel KV — trwały override Quick Tunnel bez redeploy |
-| `COMFYUI_MODELS_DIR` | **Tylko lokalny panel** — skan dysku + przycisk Pobierz |
-| `COMFYUI_OUTPUT_DIR` | **Tylko lokalny panel** — skan galerii z dysku; na Vercel: `/history` + indeks w Comfy input |
+| `COMFYUI_URL` | Adres API ComfyUI: lokalnie `http://127.0.0.1:8188` albo `http://legion-michala:8188`, na Vercel adres Funnel ze ścieżką |
 | `STUDIO_PASSWORD` | Opcjonalne hasło; chroni panel i `/api/*` |
-| `MINIMAX_API_KEY` | Klucz **pay-as-you-go** MiniMax dla silników H3 (H3, Highspeed, Lite, Max — każda rozdzielczość osobno). Nie klucz subskrypcji i nie pakiet Hailuo. Bez tej zmiennej MiniMax nie startuje; Wan / LTX / SVD jej nie używają. |
-| `PIPELINE_LEGION_WORKER` | **Zostaw wyłączone.** Eksperymentalne; nie włączać domyślnie (register bez osobnego auth). Opcjonalny `aigen-queue-worker.py` na Legionie jest osobny i nie wymaga tej flagi. |
+| `STUDIO_DEFAULT_IMAGE_MODEL` | `flux3` (domyślnie), `moss` albo `flux2` |
+| `STUDIO_FLUX_UNET` / `_CLIP` / `_VAE` / `_WEIGHT_DTYPE` | Opcjonalne nazwy plików Flux.2 Dev |
+| `COMFYUI_MODELS_DIR` | **Tylko panel na maszynie z Comfy**: skan dysku i przycisk Pobierz |
+| `COMFYUI_OUTPUT_DIR` | **Tylko panel na maszynie z Comfy**: skan galerii z dysku |
+| `MINIMAX_API_KEY` | Klucz **pay-as-you-go** MiniMax dla silników H3. Nie klucz subskrypcji i nie pakiet Hailuo. LTX i Wan go nie używają |
+| `PIPELINE_LEGION_WORKER` | **Zostaw wyłączone.** Tryb eksperymentalny; `aigen-queue-worker.py` na Legionie działa bez tej flagi |
 
 ## Skrypty
 
 | Polecenie | Opis |
 |-----------|------|
 | `npm run dev` | Serwer deweloperski (port 3000) |
-| `npm run build` | Produkcyjny build |
+| `npm run build` | Build produkcyjny |
 | `npm run start` | Uruchomienie po buildzie |
 | `npm run lint` | ESLint |
-
-## RTX 5080 — praktyczne limity (~16 GB VRAM)
-
-- **Obraz (Flux.2 Dev fp8):** domyślnie; SDXL opcjonalnie w dropdownie
-- **Wideo (Wan I2V):** Fast 480p preferuje Wan 2.2 MoE (high+low + lightx2v 4-step) gdy pliki na Comfy, inaczej Wan 2.1; chunki 81; zalecane **Fast + upscale/smooth** vs native 720p — `docs/studio-setup.md`
+| `npm run smoke:workflows` | Buduje grafy wszystkich silników i sprawdza parametry (bez GPU) |
 
 Nie commituj plików `.safetensors` / `.ckpt`.
 
 ## Licencja
 
-Prywatny projekt Michała Kozłowskiego — użycie na własną odpowiedzialność.
+Prywatny projekt Michała Kozłowskiego, użycie na własną odpowiedzialność.
