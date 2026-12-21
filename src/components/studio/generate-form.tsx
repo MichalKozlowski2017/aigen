@@ -150,6 +150,10 @@ export function GenerateForm({
   );
   /** Rozpisywanie promptu w ComfyUI (FLUX 3: Qwen 3.5 9B, LTX-2.5: Gemma 4 E2B). */
   const [upsample, setUpsample] = useState(true);
+  /** Rozpisanie dzieje się w ComfyUI, więc podgląd niżej to samo tłumaczenie. */
+  const upsampleActive =
+    upsample &&
+    (kind === "image" ? Boolean(imageSpec?.supportsUpsample) : videoEngine === "ltx");
   /** Wan 2.2: opcjonalny RIFE 16→24 i upscale ×2 po sklejeniu. */
   const [postRife, setPostRife] = useState(false);
   const [postUpscale, setPostUpscale] = useState(false);
@@ -245,6 +249,7 @@ export function GenerateForm({
       : null
   );
   const [outputs, setOutputs] = useState<JobOutput[]>([]);
+  const [expandedPrompt, setExpandedPrompt] = useState<string | null>(null);
   const [jobProgress, setJobProgress] = useState<JobProgress | null>(null);
   const [nodesTotalHint, setNodesTotalHint] = useState<number | null>(null);
   const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
@@ -515,10 +520,12 @@ export function GenerateForm({
         const job = data.job as {
           status: string;
           outputs?: JobOutput[];
+          texts?: string[];
           progress?: JobProgress;
         };
         setStatus(job.status);
         setOutputs(job.outputs ?? []);
+        setExpandedPrompt(job.texts?.[0] ?? null);
         if (job.progress) {
           setJobProgress(job.progress);
           if (job.progress.errorMessage && job.status === "failed") {
@@ -895,6 +902,7 @@ export function GenerateForm({
     setPollWarning(null);
     setEngineFreeNote(null);
     setOutputs([]);
+    setExpandedPrompt(null);
     setJobProgress(null);
     setNodesTotalHint(null);
     setStatus("queued");
@@ -1443,7 +1451,9 @@ export function GenerateForm({
               className="mt-2 rounded-lg border border-studio-border bg-studio-inset px-3 py-2"
             >
               <summary className="cursor-pointer select-none text-xs text-stone-400">
-                Prompt do modelu (EN)
+                {upsampleActive
+                  ? "Tłumaczenie (EN) · rozpisanie po kliknięciu Generuj"
+                  : "Prompt do modelu (EN)"}
                 {boostBusy ? (
                   <span className="ml-2 text-stone-600">aktualizuję…</span>
                 ) : null}
@@ -1896,6 +1906,19 @@ export function GenerateForm({
               );
             })}
           </div>
+          {expandedPrompt ? (
+            <details
+              open
+              className="mt-4 rounded-lg border border-studio-border bg-studio-inset px-3 py-2"
+            >
+              <summary className="cursor-pointer select-none text-xs text-stone-400">
+                Prompt po rozpisaniu (tak go dostał model)
+              </summary>
+              <p className="mt-2 whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-stone-300">
+                {expandedPrompt}
+              </p>
+            </details>
+          ) : null}
           {status === "completed" && outputs.length > 0 ? (
             <div className="mt-4 space-y-2 rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-3">
               <p className="text-sm text-teal-100/90">

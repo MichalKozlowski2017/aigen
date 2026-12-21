@@ -280,6 +280,8 @@ export type JobStatus = {
     subfolder: string;
     type: string;
   }>;
+  /** Tekst z węzłów PreviewAny, np. prompt po rozpisaniu przez upsampler. */
+  texts?: string[];
   progress: JobProgress;
   raw?: unknown;
 };
@@ -304,6 +306,22 @@ export function emptyProgress(partial?: Partial<JobProgress>): JobProgress {
     errorLinkLabel: null,
     ...partial,
   };
+}
+
+function extractTexts(entry: unknown): string[] {
+  if (!entry || typeof entry !== "object") return [];
+  const outputs = (entry as { outputs?: Record<string, unknown> }).outputs;
+  if (!outputs) return [];
+  const list: string[] = [];
+  for (const nodeOut of Object.values(outputs)) {
+    if (!nodeOut || typeof nodeOut !== "object") continue;
+    const text = (nodeOut as { text?: unknown }).text;
+    const items = Array.isArray(text) ? text : [text];
+    for (const t of items) {
+      if (typeof t === "string" && t.trim()) list.push(t.trim());
+    }
+  }
+  return list;
 }
 
 function extractOutputs(entry: unknown): JobStatus["outputs"] {
@@ -501,6 +519,7 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
     if (entry) {
       const parsed = parseHistoryProgress(entry);
       const outputs = extractOutputs(entry);
+      const texts = extractTexts(entry);
       const promptWf =
         (entry as { prompt?: unknown[] }).prompt?.[2] ??
         (entry as { prompt?: unknown }).prompt ??
@@ -519,6 +538,7 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
           promptId,
           status: "failed",
           outputs,
+          texts,
           progress: emptyProgress({
             percent: 100,
             stage: "fail",
@@ -542,6 +562,7 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
           promptId,
           status: "completed",
           outputs,
+          texts,
           progress: emptyProgress({
             percent: 100,
             stage: "done",
@@ -561,6 +582,7 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
         promptId,
         status: "running",
         outputs,
+        texts,
         progress: buildRunningProgress({
           promptId,
           workflow: promptWf,
