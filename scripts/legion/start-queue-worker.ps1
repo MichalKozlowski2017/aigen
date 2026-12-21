@@ -57,7 +57,9 @@ if (Test-Path $pidFile) {
 $candidates = @(
   (Join-Path $root "custom_nodes\aigen-queue-worker\aigen-queue-worker.py"),
   (Join-Path $root "user\aigen-queue-worker\aigen-queue-worker.py"),
+  (Join-Path $root "scripts\aigen-queue-worker.py"),
   (Join-Path $root "aigen-queue-worker.py"),
+  (Join-Path $PSScriptRoot "aigen-queue-worker.py"),
   (Join-Path $PSScriptRoot "..\aigen-queue-worker.py")
 )
 $workerPy = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -72,7 +74,6 @@ $py = if (Test-Path $venvPy) { $venvPy } else { "python" }
 Write-Host "Start queue worker: $workerPy"
 $argList = @(
   $workerPy,
-  "--comfy-url", "http://127.0.0.1:8188",
   "--poll", "$PollSeconds"
 )
 # Worker sam zapisuje pid.txt — startujemy w tle.
