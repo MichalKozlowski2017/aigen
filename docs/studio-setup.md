@@ -49,7 +49,6 @@ Na Vercel ustaw:
 ```env
 COMFYUI_URL=https://legion-michala.<tailnet>.ts.net/<sekretna-sciezka>
 STUDIO_PASSWORD=...
-# MINIMAX_API_KEY=...        # opcjonalnie, MiniMax H3
 # PIPELINE_LEGION_WORKER — zostaw wyłączone (patrz §6)
 ```
 
@@ -58,7 +57,6 @@ STUDIO_PASSWORD=...
 - **Galeria (najpierw indeks):** trwały indeks `input/aigen-gallery-index.json` (przeżywa wyczyszczenie `/history` po restarcie; cache ok. 15 s), potem `/history` i `/internal/files/output`, gdy indeks jest pusty. Pliki idą przez `/api/comfy-view`. **Odśwież indeks** w UI czyści cache. Pełny skan: `python scripts/seed-comfy-gallery-index.py` na Legionie.
 - **Autostart Legiona:** `scripts/legion/start-comfy-stack.ps1` (Comfy + queue worker + watcher galerii). Szczegóły: `scripts/legion/README.md`.
 - `COMFYUI_MODELS_DIR` / `COMFYUI_OUTPUT_DIR` – tylko gdy panel działa na maszynie z Comfy (pobieranie wag, skan katalogu).
-- `MINIMAX_API_KEY` – klucz **pay-as-you-go** z [platform.minimax.io](https://platform.minimax.io) dla H3 (H3 768P i 2K, Highspeed 768P, Lite 768P i 480P, Max 768P i 480P). MiniMax nie wymaga ComfyUI.
 
 ## 3. Uruchomienie
 

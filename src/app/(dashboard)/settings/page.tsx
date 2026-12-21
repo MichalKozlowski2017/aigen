@@ -38,12 +38,6 @@ export default async function StudioSettingsPage() {
         : "wyłączone — otwarty dostęp",
     },
     {
-      label: "MINIMAX_API_KEY",
-      value: config.minimaxApiKeyConfigured
-        ? "ustawione (ukryte) — MiniMax H3, pay-as-you-go"
-        : "brak — silniki MiniMax nie wystartują",
-    },
-    {
       label: "Domyślny model obrazu",
       value: config.defaultImageModel,
     },

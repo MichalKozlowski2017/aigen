@@ -9,7 +9,7 @@ const bodySchema = z.object({
   prompt: z.string().max(4000).default(""),
   negativePrompt: z.string().max(4000).optional().default(""),
   kind: z.enum(["image", "video"]).optional().default("image"),
-  /** flux3 | moss | flux2 | ltx | wan | id MiniMax */
+  /** flux3 | moss | flux2 | ltx | wan */
   engine: z.string().max(40).optional(),
   upsample: z.boolean().optional(),
 });

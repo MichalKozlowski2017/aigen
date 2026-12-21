@@ -2,7 +2,6 @@ import { GenerateForm } from "@/components/studio/generate-form";
 import { getStudioPublicConfigAsync } from "@/lib/studio/config";
 import { listInstalledDiffusionModels } from "@/lib/studio/models";
 import {
-  H3_LITE_UI_LIMITS,
   LTX25_MODEL_FILES,
   LTX_UI_LIMITS,
   WAN_UI_LIMITS,
@@ -13,8 +12,7 @@ export const dynamic = "force-dynamic";
 
 export default async function StudioVideoPage() {
   const diffusionModels = await listInstalledDiffusionModels();
-  const { comfyUrl, minimaxApiKeyConfigured } =
-    await getStudioPublicConfigAsync();
+  const { comfyUrl } = await getStudioPublicConfigAsync();
   const comfyListed = diffusionModels.length > 0;
   const has = (file: string) =>
     diffusionModels.some((n) => n.toLowerCase().endsWith(file.toLowerCase()));
@@ -31,7 +29,7 @@ export default async function StudioVideoPage() {
           className="text-3xl font-semibold tracking-tight text-stone-50 sm:text-4xl"
           style={{ fontFamily: "var(--font-studio-display), system-ui" }}
         >
-          Obraz → wideo (LTX-2.5 / Wan 2.2 / MiniMax)
+          Obraz → wideo (LTX-2.5 / Wan 2.2)
         </h1>
         <p className="max-w-2xl text-stone-400">
           Domyślnie{" "}
@@ -41,10 +39,7 @@ export default async function StudioVideoPage() {
           <strong className="font-medium text-stone-300">Wan 2.2</strong> (MoE +
           lightx2v 4 kroki) robi wideo bez dźwięku, dłuższe sklejane z odcinków po
           81 klatek, z opcjonalnym upscale ×2 i RIFE do 24 fps. Orientacja:{" "}
-          <strong className="font-medium text-stone-300">Auto / Pion / Poziom</strong>.{" "}
-          <strong className="font-medium text-stone-300">MiniMax</strong> to
-          chmurowe H3, H3-Highspeed, H3-Lite i H3-Max (pay-as-you-go); ComfyUI
-          nie jest wtedy potrzebne.
+          <strong className="font-medium text-stone-300">Auto / Pion / Poziom</strong>.
           {comfyListed && !hasLtx ? (
             <span className="text-amber-200/80">
               {" "}
@@ -63,9 +58,8 @@ export default async function StudioVideoPage() {
       <GenerateForm
         defaultModel=""
         kind="video"
-        videoLimitsNote={`LTX-2.5 ${LTX_UI_LIMITS.minDurationSec}–${LTX_UI_LIMITS.maxDurationSec} s @ 24 fps, do ${LTX_UI_LIMITS.maxWidth} px, z dźwiękiem · Wan 2.2 do ${WAN_UI_LIMITS.maxDurationSec} s / ${WAN_UI_LIMITS.maxWidth}×${WAN_UI_LIMITS.maxHeight} @ 16|24 fps (odcinki ${WAN_UI_LIMITS.maxLength} klatek) · MiniMax ${H3_LITE_UI_LIMITS.minDurationSec}–${H3_LITE_UI_LIMITS.maxDurationSec}s (H3-Max od 5 s) · 480P / 768P / 2K`}
+        videoLimitsNote={`LTX-2.5 ${LTX_UI_LIMITS.minDurationSec}–${LTX_UI_LIMITS.maxDurationSec} s @ 24 fps, do ${LTX_UI_LIMITS.maxWidth} px, z dźwiękiem · Wan 2.2 do ${WAN_UI_LIMITS.maxDurationSec} s / ${WAN_UI_LIMITS.maxWidth}×${WAN_UI_LIMITS.maxHeight} @ 16|24 fps (odcinki ${WAN_UI_LIMITS.maxLength} klatek)`}
         comfyUrl={comfyUrl}
-        minimaxConfigured={minimaxApiKeyConfigured}
       />
     </div>
   );

@@ -22,12 +22,8 @@ import {
   LTX_UI_LIMITS,
   WAN_UI_LIMITS,
   clampLtxDuration,
-  clampMinimaxDuration,
-  getMinimaxEngine,
-  isMinimaxVideoEngine,
   isVideoEngine,
   ltxFramesForDuration,
-  minimaxUiLimits,
   maxWanDurationAtFps,
   preferredWanChunkLength,
   snapLtxSize,
@@ -78,24 +74,10 @@ export {
   WAN_CHUNK_PREFERRED_FAST,
   WAN_CHUNK_LENGTH_OPTIONS,
   LTX_UI_LIMITS,
-  H3_LITE_UI_LIMITS,
-  H3_LITE_USD_PER_SEC,
-  MINIMAX_API_KEY_ENV,
-  MINIMAX_H3_LITE_MODEL,
-  MINIMAX_VIDEO_ENGINES,
   clampLtxDuration,
-  clampMinimaxDuration,
-  formatUsdPerSec,
-  getMinimaxEngine,
-  isMinimaxVideoEngine,
   ltxFramesForDuration,
-  minimaxEstimatedUsd,
-  minimaxUiLimits,
   snapLtxSize,
   VIDEO_ENGINE_OPTIONS,
-  clampH3LiteDuration,
-  h3LiteEstimatedUsd,
-  videoEngineSkipsComfyHealth,
   snapWanLength,
   snapWanFps,
   maxWanDurationAtFps,
@@ -197,11 +179,6 @@ export async function buildWorkflow(
 ): Promise<BuildWorkflowResult> {
   if (body.kind === "video") {
     const engine = resolveVideoEngine(body);
-    if (isMinimaxVideoEngine(engine)) {
-      throw new Error(
-        "MiniMax idzie przez API pay-as-you-go, nie przez workflow ComfyUI."
-      );
-    }
     if (engine === "wan") {
       return {
         workflow: buildWanVideoWorkflow(body),
@@ -352,7 +329,7 @@ export type VideoPlan = {
   vramRisky: boolean;
   /** Plan odcinków (LTX-2.5 = zawsze 1, Wan = 81 klatek na odcinek) */
   chunkPlan?: ChunkPlan;
-  /** true gdy wynik ma ścieżkę dźwiękową (LTX-2.5, MiniMax) */
+  /** true gdy wynik ma ścieżkę dźwiękową (LTX-2.5) */
   hasAudio?: boolean;
 };
 
@@ -366,47 +343,8 @@ export function planVideo(body: {
   maxPerChunk?: number;
 }): VideoPlan {
   const engine = resolveVideoEngine(body);
-  if (isMinimaxVideoEngine(engine)) {
-    return planMinimaxVideo({ ...body, videoEngine: engine });
-  }
   if (engine === "wan") return planWanVideo(body);
   return planLtxVideo(body);
-}
-
-/** Jedno wywołanie MiniMax (model + rozdzielczość). Bez odcinków, RIFE i upscale. */
-export function planMinimaxVideo(body: {
-  videoEngine?: string;
-  durationSec?: number;
-}): VideoPlan {
-  const engine = isMinimaxVideoEngine(body.videoEngine)
-    ? body.videoEngine
-    : "h3-lite";
-  const spec = getMinimaxEngine(engine);
-  const requested = body.durationSec ?? spec.defaultDurationSec;
-  const durationSec = clampMinimaxDuration(
-    engine,
-    typeof requested === "number" ? requested : undefined
-  );
-  const limits = minimaxUiLimits(engine);
-  const fps = limits.defaultFps;
-  return {
-    engine,
-    width: limits.defaultWidth,
-    height: limits.defaultHeight,
-    fps,
-    durationSec,
-    effectiveDurationSec: durationSec,
-    frames: durationSec * fps,
-    durationClamped: Math.abs(requested - durationSec) > 0.05,
-    maxDurationAtFps: spec.maxDurationSec,
-    vramRisky: false,
-    hasAudio: true,
-  };
-}
-
-/** Jedno wywołanie MiniMax-H3-Lite 768P. Bez odcinków, RIFE i upscale. */
-export function planH3LiteVideo(body: { durationSec?: number }): VideoPlan {
-  return planMinimaxVideo({ videoEngine: "h3-lite", durationSec: body.durationSec });
 }
 
 export function planWanVideo(body: {

@@ -32,15 +32,8 @@ import type { GalleryItem } from "@/lib/studio/types";
 import {
   DEFAULT_VIDEO_ENGINE,
   LTX_UI_LIMITS,
-  MINIMAX_API_KEY_ENV,
   VIDEO_ENGINE_OPTIONS,
   clampLtxDuration,
-  clampMinimaxDuration,
-  formatUsdPerSec,
-  getMinimaxEngine,
-  isMinimaxVideoEngine,
-  minimaxEstimatedUsd,
-  minimaxUiLimits,
   VIDEO_ORIENTATION_LAST_KEY,
   VIDEO_ORIENTATION_OPTIONS,
   VIDEO_ORIENTATION_STORAGE_KEY,
@@ -55,7 +48,6 @@ import {
   parseVideoOrientationMode,
   parseVideoOrientationResolved,
   planLtxVideo,
-  planMinimaxVideo,
   planWanVideo,
   resolveVideoOrientation,
   snapWanFps,
@@ -78,17 +70,6 @@ import {
 /** Czas startu zadania (poza renderem — reguła react-hooks/purity). */
 function currentTimeMs(): number {
   return Date.now();
-}
-
-async function fileToDataUrl(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  const stride = 0x8000;
-  for (let i = 0; i < bytes.length; i += stride) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + stride));
-  }
-  const mime = file.type === "image/jpg" ? "image/jpeg" : file.type || "image/jpeg";
-  return `data:${mime};base64,${btoa(binary)}`;
 }
 
 function readStoredOrientation(): {
@@ -116,7 +97,7 @@ type JobOutput = {
   filename: string;
   subfolder: string;
   type: string;
-  /** Dysk galerii (MiniMax). Bez tego podgląd idzie przez Comfy /view. */
+  /** Bezpośredni adres podglądu. Bez tego podgląd idzie przez Comfy /view. */
   url?: string;
 };
 
@@ -150,8 +131,6 @@ type Props = {
   videoLimitsNote?: string;
   /** Publiczny COMFYUI_URL — live WS progress (sampling i/N). */
   comfyUrl?: string | null;
-  /** Czy serwer ma MINIMAX_API_KEY. Samej wartości nie dostajemy. */
-  minimaxConfigured?: boolean;
 };
 
 export function GenerateForm({
@@ -160,7 +139,6 @@ export function GenerateForm({
   kind = "image",
   videoLimitsNote,
   comfyUrl = null,
-  minimaxConfigured = false,
 }: Props) {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(defaultModel);
@@ -191,15 +169,7 @@ export function GenerateForm({
     width: number;
     height: number;
   } | null>(null);
-  const minimaxEngine = isMinimaxVideoEngine(videoEngine)
-    ? getMinimaxEngine(videoEngine)
-    : null;
-  const videoLimits =
-    videoEngine === "wan"
-      ? WAN_UI_LIMITS
-      : minimaxEngine
-        ? minimaxUiLimits(minimaxEngine.id)
-        : LTX_UI_LIMITS;
+  const videoLimits = videoEngine === "wan" ? WAN_UI_LIMITS : LTX_UI_LIMITS;
   const [width, setWidth] = useState<number>(() => {
     if (kind !== "video") return getImageFormatPreset("square").width;
     const stored = readStoredOrientation();
@@ -229,9 +199,6 @@ export function GenerateForm({
     kind === "video" ? LTX_UI_LIMITS.defaultFps : 24
   );
   const [startImage, setStartImage] = useState("");
-  const [startImageDataUrl, setStartImageDataUrl] = useState<string | null>(
-    null
-  );
   const startFileRef = useRef<File | null>(null);
   const [startImageSource, setStartImageSource] =
     useState<StartImageSource | null>(null);
@@ -298,7 +265,6 @@ export function GenerateForm({
 
   const wsEnabled = Boolean(
     promptId &&
-      !promptId.startsWith("minimax:") &&
       status &&
       status !== "completed" &&
       status !== "failed"
@@ -308,9 +274,7 @@ export function GenerateForm({
 
   /** LTX-2.5 i Wan 2.2 mają stałe pary wymiarów pion / poziom. */
   const localVideoEngine: "ltx" | "wan" | null =
-    kind === "video" && (videoEngine === "wan" || videoEngine === "ltx")
-      ? videoEngine
-      : null;
+    kind === "video" ? videoEngine : null;
 
   const resolvedOrientation = localVideoEngine
     ? resolveVideoOrientation({
@@ -369,16 +333,11 @@ export function GenerateForm({
             durationSec,
             maxPerChunk: wanChunkMax,
           })
-        : minimaxEngine
-          ? planMinimaxVideo({
-              videoEngine: minimaxEngine.id,
-              durationSec,
-            })
-          : planLtxVideo({
-              width: orientedSize?.width ?? width,
-              height: orientedSize?.height ?? height,
-              durationSec,
-            })
+        : planLtxVideo({
+            width: orientedSize?.width ?? width,
+            height: orientedSize?.height ?? height,
+            durationSec,
+          })
       : null;
   const videoRisky = Boolean(videoPlan?.vramRisky);
   const durationInputMax = videoLimits.maxDurationSec;
@@ -398,47 +357,29 @@ export function GenerateForm({
 
   function applyVideoEngine(next: VideoEngineId) {
     setVideoEngine(next);
-    if (next === "wan" || next === "ltx") {
-      const resolved = resolveVideoOrientation({
-        mode: orientationMode,
-        width: startImageDims?.width,
-        height: startImageDims?.height,
-        lastExplicit: orientationLast,
-      });
-      const size = videoSizeForOrientation(next, resolved);
-      setWidth(size.width);
-      setHeight(size.height);
-    }
+    const resolved = resolveVideoOrientation({
+      mode: orientationMode,
+      width: startImageDims?.width,
+      height: startImageDims?.height,
+      lastExplicit: orientationLast,
+    });
+    const size = videoSizeForOrientation(next, resolved);
+    setWidth(size.width);
+    setHeight(size.height);
     if (next === "wan") {
       setFps(WAN_UI_LIMITS.defaultFps);
       setDurationSec(WAN_UI_LIMITS.defaultDurationSec);
       setWanChunkMax(WAN_CHUNK_PREFERRED_FAST);
       setPostRife(false);
       setPostUpscale(false);
-    } else if (next === "ltx") {
+    } else {
       setDurationSec(clampLtxDuration(durationSec));
       setFps(LTX_UI_LIMITS.defaultFps);
       setPostRife(false);
       setPostUpscale(false);
-    } else if (isMinimaxVideoEngine(next)) {
-      const spec = getMinimaxEngine(next);
-      setDurationSec(
-        clampMinimaxDuration(
-          next,
-          isMinimaxVideoEngine(videoEngine)
-            ? durationSec
-            : spec.defaultDurationSec
-        )
-      );
-      setFps(spec.defaultFps);
-      setPostRife(false);
-      setPostUpscale(false);
-      if (startFileRef.current) {
-        void uploadStartFile(startFileRef.current, startImageDims, "local");
-      }
     }
-    if (!isMinimaxVideoEngine(next) && startFileRef.current && !startImageSource) {
-      void uploadStartFile(startFileRef.current, startImageDims, "comfy");
+    if (startFileRef.current && !startImageSource) {
+      void uploadStartFile(startFileRef.current, startImageDims);
     }
   }
 
@@ -773,44 +714,13 @@ export function GenerateForm({
 
   async function uploadStartFile(
     file: File,
-    dims?: { width: number; height: number } | null,
-    mode: "auto" | "local" | "comfy" = "auto"
+    dims?: { width: number; height: number } | null
   ) {
-    const local =
-      mode === "local" || (mode === "auto" && minimaxEngine);
     setError(null);
     setErrorDetail(null);
     setUploadBusy(true);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(URL.createObjectURL(file));
-    if (local) {
-      try {
-        const dataUrl = await fileToDataUrl(file);
-        if (dataUrl.length > 7_500_000) {
-          setError(
-            "Obraz jest za duży na żądanie MiniMax. Wybierz mniejsze zdjęcie."
-          );
-          setStartImage("");
-          setStartImageDataUrl(null);
-          setStartImageSource(null);
-          return;
-        }
-        setStartImageDataUrl(dataUrl);
-        setStartImage(file.name || "start.jpg");
-        setStartImageSource(null);
-        if (dims && dims.width > 0 && dims.height > 0) {
-          setStartImageDims(dims);
-        }
-      } catch {
-        setError("Nie udało się odczytać obrazu startowego.");
-        setStartImage("");
-        setStartImageDataUrl(null);
-        setStartImageSource(null);
-      } finally {
-        setUploadBusy(false);
-      }
-      return;
-    }
     try {
       const body = new FormData();
       body.append("image", file);
@@ -824,7 +734,6 @@ export function GenerateForm({
       }
       // Basename z Comfy /upload/image (input) — ta sama nazwa idzie do LoadImage
       setStartImage(data.startImage as string);
-      setStartImageDataUrl(null);
       setStartImageSource({
         filename: (data.name as string) || (data.startImage as string),
         subfolder: "",
@@ -994,15 +903,9 @@ export function GenerateForm({
     setChunkInfo(null);
     setStartedAtMs(currentTimeMs());
 
-    if (
-      kind === "video" &&
-      !startImage.trim() &&
-      !(minimaxEngine && startImageDataUrl)
-    ) {
+    if (kind === "video" && !startImage.trim()) {
       setError(
-        minimaxEngine
-          ? "Dodaj obraz startowy — MiniMax jest tylko image-to-video."
-          : "Dodaj obraz startowy (upload powyżej) albo wpisz nazwę pliku w Comfy input."
+        "Dodaj obraz startowy (upload powyżej) albo wpisz nazwę pliku w Comfy input."
       );
       setStatus(null);
       setStartedAtMs(null);
@@ -1011,65 +914,7 @@ export function GenerateForm({
 
     startTransition(async () => {
       try {
-        if (!(kind === "video" && minimaxEngine)) {
-          await maybeFreeOnEngineSwitch();
-        }
-
-        if (kind === "video" && minimaxEngine) {
-          const duration = clampMinimaxDuration(minimaxEngine.id, durationSec);
-          const res = await fetch("/api/generate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              kind: "video",
-              prompt,
-              videoEngine: minimaxEngine.id,
-              durationSec: duration,
-              startImage: startImage.trim() || "start.jpg",
-              ...(startImageDataUrl
-                ? { startImageDataUrl }
-                : {}),
-              ...(!startImageDataUrl && startImageSource
-                ? { startImageSource }
-                : {}),
-            }),
-          });
-          const data = await res.json();
-          if (!data.ok) {
-            applyGenerateError(data);
-            return;
-          }
-          if (typeof data.modelPrompt === "string" && data.modelPrompt) {
-            setModelPromptPreview(data.modelPrompt);
-            setBoostOpen(true);
-          }
-          if (data.promptBoost?.warnings?.length) {
-            setBoostWarnings(data.promptBoost.warnings);
-          }
-          setPromptId(data.promptId);
-          writeLastEngineFamily(kind);
-          setStatus("queued");
-          setJobProgress({
-            percent: 12,
-            stage: "queued",
-            step: null,
-            stepMax: null,
-            phase: `Zadanie ${minimaxEngine.model} wysłane — odpytuję do gotowego MP4`,
-            queuePending: 0,
-            queueRunning: false,
-            currentNodeId: null,
-            currentNodeType: null,
-            nodesDone: null,
-            nodesTotal: null,
-            executionStartMs: Date.now(),
-            errorMessage: null,
-            errorHint: null,
-            errorLinkHref: null,
-            errorLinkLabel: null,
-          });
-          return;
-        }
-
+        await maybeFreeOnEngineSwitch();
 
         const submitWidth = orientedSize?.width ?? width;
         const submitHeight = orientedSize?.height ?? height;
@@ -1257,34 +1102,7 @@ export function GenerateForm({
                 Silnik wideo
               </legend>
               <div className="flex flex-wrap gap-2">
-                {VIDEO_ENGINE_OPTIONS.filter(
-                  (opt) => !isMinimaxVideoEngine(opt.id)
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => applyVideoEngine(opt.id)}
-                    className={[
-                      "rounded-lg border px-3 py-2 text-left text-sm transition",
-                      videoEngine === opt.id
-                        ? "border-teal-400/50 bg-teal-400/10 text-teal-50"
-                        : "border-studio-border bg-studio-surface text-stone-300 hover:border-studio-border-strong",
-                    ].join(" ")}
-                  >
-                    <span className="block font-medium">{opt.label}</span>
-                    <span className="mt-0.5 block text-[11px] text-stone-500">
-                      {opt.blurb}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <p className="pt-1 text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
-                MiniMax (chmura)
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {VIDEO_ENGINE_OPTIONS.filter((opt) =>
-                  isMinimaxVideoEngine(opt.id)
-                ).map((opt) => (
+                {VIDEO_ENGINE_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
@@ -1318,31 +1136,6 @@ export function GenerateForm({
                   fps, {LTX_UI_LIMITS.minDurationSec}–{LTX_UI_LIMITS.maxDurationSec}{" "}
                   s w jednym przejściu. Dwa etapy (pół rozdzielczości → upscale
                   latentu ×2). 5 s w 1152×768 to około minuty.
-                </p>
-              ) : minimaxEngine ? (
-                <p className="rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-2 text-[12px] leading-relaxed text-teal-100/85">
-                  <span className="font-medium text-teal-50">
-                    {minimaxEngine.model}
-                  </span>{" "}
-                  · {minimaxEngine.resolution} ·{" "}
-                  {formatUsdPerSec(minimaxEngine.usdPerSec)} USD/s · 24 fps po
-                  stronie modelu · {minimaxEngine.minDurationSec}–
-                  {minimaxEngine.maxDurationSec} s · domyślnie{" "}
-                  {minimaxEngine.defaultDurationSec} s (~
-                  {minimaxEstimatedUsd(
-                    minimaxEngine.id,
-                    minimaxEngine.defaultDurationSec
-                  ).toFixed(2)}{" "}
-                  USD). Obraz startowy idzie jako pierwsza klatka. Comfy nie jest
-                  wymagane. Klucz serwera:{" "}
-                  <code className="text-teal-50">{MINIMAX_API_KEY_ENV}</code>{" "}
-                  (pay-as-you-go, nie pakiet Hailuo).
-                  {!minimaxConfigured ? (
-                    <span className="mt-1 block text-amber-100/90">
-                      Na tym serwerze nie ma {MINIMAX_API_KEY_ENV}. Ustaw zmienną
-                      w Vercel (Production i Preview) i zrób redeploy.
-                    </span>
-                  ) : null}
                 </p>
               ) : null}
             </fieldset>
@@ -1552,9 +1345,7 @@ export function GenerateForm({
                 <div className="min-w-0 space-y-1">
                   <p className="text-sm text-stone-200">
                     {uploadBusy
-                      ? minimaxEngine
-                        ? "Przygotowuję obraz startowy…"
-                        : "Wgrywam do ComfyUI…"
+                      ? "Wgrywam do ComfyUI…"
                       : startImage
                         ? `Gotowe: ${startImage}`
                         : "Upuść obraz tutaj albo kliknij, by wybrać plik"}
@@ -1619,7 +1410,6 @@ export function GenerateForm({
                 value={startImage}
                 onChange={(e) => {
                   setStartImage(e.target.value);
-                  setStartImageDataUrl(null);
                   setStartImageSource(null);
                   startFileRef.current = null;
                 }}
@@ -1701,7 +1491,7 @@ export function GenerateForm({
         ) : null}
 
         {(kind === "image" && imageSpec?.supportsNegative) ||
-        (kind === "video" && !minimaxEngine) ? (
+        kind === "video" ? (
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
               Negatyw
@@ -1730,14 +1520,7 @@ export function GenerateForm({
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {kind === "video" && !minimaxEngine ? null : minimaxEngine ? (
-            <Field label="Model">
-              <p className="rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm text-stone-200">
-                {minimaxEngine.model} · {minimaxEngine.resolution} ·{" "}
-                {formatUsdPerSec(minimaxEngine.usdPerSec)} USD/s
-              </p>
-            </Field>
-          ) : (
+          {kind === "video" ? null : (
           <Field label="Model">
             <select
               value={model}
@@ -1759,7 +1542,6 @@ export function GenerateForm({
             ) : null}
           </Field>
           )}
-          {minimaxEngine ? null : (
           <Field label="Seed (−1 = losowy)">
             <input
               type="number"
@@ -1768,7 +1550,6 @@ export function GenerateForm({
               className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm"
             />
           </Field>
-          )}
           {kind === "image" ? (
             <fieldset className="space-y-2 sm:col-span-2">
               <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
@@ -1804,8 +1585,6 @@ export function GenerateForm({
               </div>
             </fieldset>
           ) : null}
-          {minimaxEngine ? null : (
-          <>
           <Field
             label={orientedSize ? "Szerokość (z orientacji)" : "Szerokość"}
           >
@@ -1852,8 +1631,6 @@ export function GenerateForm({
               className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm disabled:opacity-60"
             />
           </Field>
-          </>
-          )}
           {kind === "image" ? (
             <Field label="Batch">
               <input
@@ -1869,44 +1646,28 @@ export function GenerateForm({
             <>
               <Field
                 label={
-                  minimaxEngine
-                    ? `Czas (s, ${minimaxEngine.minDurationSec}–${minimaxEngine.maxDurationSec})`
-                    : videoEngine === "ltx"
-                      ? `Czas (s, ${LTX_UI_LIMITS.minDurationSec}–${LTX_UI_LIMITS.maxDurationSec}, 24 fps)`
-                      : `Czas zadany (s, max ${durationInputMax} @ ${fps} FPS)`
+                  videoEngine === "ltx"
+                    ? `Czas (s, ${LTX_UI_LIMITS.minDurationSec}–${LTX_UI_LIMITS.maxDurationSec}, 24 fps)`
+                    : `Czas zadany (s, max ${durationInputMax} @ ${fps} FPS)`
                 }
               >
                 <input
                   type="number"
-                  min={
-                    minimaxEngine
-                      ? minimaxEngine.minDurationSec
-                      : 1
-                  }
+                  min={1}
                   max={durationInputMax}
-                  step={minimaxEngine || videoEngine === "ltx" ? 1 : 0.5}
+                  step={videoEngine === "ltx" ? 1 : 0.5}
                   value={durationSec}
                   onChange={(e) => {
                     const next = Number(e.target.value);
                     setDurationSec(
-                      minimaxEngine
-                        ? clampMinimaxDuration(minimaxEngine.id, next)
-                        : videoEngine === "ltx"
-                          ? clampLtxDuration(next)
-                          : Math.min(next, durationInputMax)
+                      videoEngine === "ltx"
+                        ? clampLtxDuration(next)
+                        : Math.min(next, durationInputMax)
                     );
                   }}
                   className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm"
                 />
               </Field>
-              {minimaxEngine ? (
-                <p className="text-[11px] text-stone-500 sm:col-span-2">
-                  Szacunek ~{minimaxEstimatedUsd(minimaxEngine.id, durationSec).toFixed(2)} USD
-                  ({formatUsdPerSec(minimaxEngine.usdPerSec)} USD/s,{" "}
-                  {minimaxEngine.resolution}). Negatyw, steps, CFG, RIFE i upscale nie
-                  idą do API.
-                </p>
-              ) : null}
               {videoEngine === "wan" ? (
                 <Field label="FPS (16 | 24)">
                   <select
@@ -1931,22 +1692,6 @@ export function GenerateForm({
 
         {kind === "video" && videoPlan ? (
           <div className="space-y-1.5 text-sm">
-            {minimaxEngine ? (
-              <p className="text-stone-200">
-                Jedno wywołanie{" "}
-                <span className="font-mono text-teal-100">
-                  {videoPlan.effectiveDurationSec}s
-                </span>{" "}
-                · {minimaxEngine.model} · {minimaxEngine.resolution} ·{" "}
-                {formatUsdPerSec(minimaxEngine.usdPerSec)} USD/s · ~
-                {minimaxEstimatedUsd(
-                  minimaxEngine.id,
-                  videoPlan.effectiveDurationSec
-                ).toFixed(2)}{" "}
-                USD.
-                Obraz wyznacza kadr. MP4 jest ściągany do galerii, zanim link wygaśnie.
-              </p>
-            ) : (
             <p className="text-stone-200">
               Wyjdzie{" "}
               <span className="font-mono text-teal-100">
@@ -1974,8 +1719,7 @@ export function GenerateForm({
                 </span>
               ) : null}
             </p>
-            )}
-            {videoPlan.durationClamped && !minimaxEngine ? (
+            {videoPlan.durationClamped ? (
               <p className="text-amber-200/85">
                 Zadany czas przekracza max{" "}
                 {isChunkedVideoEngine(videoEngine)
@@ -1997,20 +1741,11 @@ export function GenerateForm({
               <p className="text-stone-500">{videoLimitsNote}</p>
             ) : null}
             <p className="text-stone-500">
-              {minimaxEngine ? (
-                <>
-                  Obraz startowy jest pierwszą klatką (pole{" "}
-                  <code className="text-stone-400">image_url</code> /{" "}
-                  <code className="text-stone-400">first_frame</code>
-                  ). {minimaxUiLimits(minimaxEngine.id).note}
-                </>
-              ) : (
-                <>
+              <>
                   Start frame w Comfy <code className="text-stone-400">input</code>{" "}
                   — upload / „Z galerii”.{" "}
                   {videoEngine === "wan" ? WAN_UI_LIMITS.note : LTX_UI_LIMITS.note}
-                </>
-              )}
+              </>
             </p>
             {videoRisky ? (
               <p className="text-amber-200/85">
@@ -2121,9 +1856,7 @@ export function GenerateForm({
             />
           ) : (
             <p className="text-sm text-stone-500">
-              {minimaxEngine
-                ? "Wynik MiniMax pojawi się tutaj. Klip jest zapisywany w galerii, nie jako sam zdalny link."
-                : "Wynik pojawi się tutaj po zakończeniu joba w ComfyUI."}
+              Wynik pojawi się tutaj po zakończeniu joba w ComfyUI.
             </p>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -2166,9 +1899,7 @@ export function GenerateForm({
           {status === "completed" && outputs.length > 0 ? (
             <div className="mt-4 space-y-2 rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-3">
               <p className="text-sm text-teal-100/90">
-                {minimaxEngine
-                  ? "MP4 jest w galerii (ściągnięty, zanim link MiniMax wygaśnie)."
-                  : "Zapisane w output ComfyUI — widać je w Galerii (historia / katalog output)."}
+                Zapisane w output ComfyUI — widać je w Galerii (historia / katalog output).
               </p>
               <Link
                 href="/gallery"

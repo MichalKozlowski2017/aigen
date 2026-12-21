@@ -24,7 +24,7 @@ export default async function StudioDashboardPage() {
         <DashLink
           href="/video"
           title="Wideo"
-          desc="LTX-2.5 z dźwiękiem, Wan 2.2 albo chmurowy MiniMax H3."
+          desc="LTX-2.5 z dźwiękiem albo Wan 2.2."
         />
         <DashLink
           href="/models"
