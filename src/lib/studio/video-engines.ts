@@ -1,4 +1,4 @@
-/** Silniki wideo Studio + limity pod ~16 GB VRAM (RTX 5080) + 64 GB RAM offload. */
+/** Silniki wideo Studio: LTX-2.5 i Wan 2.2 na Legionie (RTX 5080, 16 GB VRAM) oraz MiniMax w chmurze. */
 
 /**
  * Modele z enum `model` na POST /v2/video_generation
@@ -24,29 +24,28 @@ export type MinimaxVideoEngineId =
   | "h3-max"
   | "h3-max-480p";
 
-export type VideoEngineId = "wan" | "ltx" | "svd" | MinimaxVideoEngineId;
+export type VideoEngineId = "ltx" | "wan" | MinimaxVideoEngineId;
 
-export const DEFAULT_VIDEO_ENGINE: VideoEngineId = "wan";
+/** LTX-2.5: obraz → wideo z dźwiękiem, 24 fps, jedno przejście. */
+export const DEFAULT_VIDEO_ENGINE: VideoEngineId = "ltx";
 
-/** Wan 2.1 I2V 480p FP8 — Comfy-Org (16 GB + Dynamic VRAM / offload). */
-export const DEFAULT_WAN_UNET = "wan2.1_i2v_480p_14B_fp8_e4m3fn.safetensors";
-export const FALLBACK_WAN_UNET_FP16 = "wan2.1_i2v_480p_14B_fp16.safetensors";
-/** Wan 2.1 I2V 720p FP8 — Legion filename (Comfy-Org scaled). */
-export const DEFAULT_WAN_UNET_720P =
-  "wan2.1_i2v_720p_14B_fp8_scaled.safetensors";
+/** LTX-2.5 (Lightricks, int8 convrot z Comfy-Org). Pliki zgodne z workflow img2video-ltx25.json. */
+export const LTX25_MODEL_FILES = {
+  transformer: "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+  textEncoder: "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+  promptEnhancer: "gemma4_e2b_it_int8_convrot.safetensors",
+  videoVae: "ltx-2.5-video-vae-bf16.safetensors",
+  audioVae: "ltx-2.5-audio-vae-bf16.safetensors",
+  latentUpscaler: "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+} as const;
+
+/** Wan 2.2 (MoE: high + low noise) — tekst i VAE. */
 export const DEFAULT_WAN_CLIP = "umt5_xxl_fp8_e4m3fn_scaled.safetensors";
 export const DEFAULT_WAN_VAE = "wan_2.1_vae.safetensors";
-export const DEFAULT_WAN_CLIP_VISION = "clip_vision_h.safetensors";
 
-/** Dozwolone FPS Wan w UI (native 16 | 24; Smooth = gen 16 + RIFE). */
+/** Dozwolone FPS Wan w UI (natywnie 16; 24 = gęstsze próbkowanie). Płynność 24 daje RIFE. */
 export const WAN_FPS_OPTIONS = [16, 24] as const;
 export type WanFpsOption = (typeof WAN_FPS_OPTIONS)[number];
-
-export const DEFAULT_LTX_CHECKPOINT = "ltx-video-2b-v0.9.5.safetensors";
-export const FALLBACK_LTX_CHECKPOINT = "ltx-video-2b-v0.9.safetensors";
-export const DEFAULT_LTX_CLIP = "t5xxl_fp8_e4m3fn_scaled.safetensors";
-export const FALLBACK_LTX_CLIP_FP16 = "t5xxl_fp16.safetensors";
-export const DEFAULT_CODEFORMER = "codeformer.pth";
 
 const LOCAL_VIDEO_ENGINE_OPTIONS: Array<{
   id: VideoEngineId;
@@ -54,35 +53,27 @@ const LOCAL_VIDEO_ENGINE_OPTIONS: Array<{
   blurb: string;
 }> = [
   {
-    id: "wan",
-    label: "Wan (jakość)",
-    blurb:
-      "Fotoreal · wolniej · offload (FP8 + Dynamic VRAM). Chunki + stitch jak LTX.",
-  },
-  {
     id: "ltx",
-    label: "LTX (draft)",
+    label: "LTX-2.5 (domyślny)",
     blurb:
-      "Szybszy draft LTXV 2B. Do 121 klatek/chunk; dłuższe = auto chunki + stitch.",
+      "Obraz → wideo z dźwiękiem, 24 fps, do 10 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
   },
   {
-    id: "svd",
-    label: "SVD (legacy)",
-    blurb: "Krótki legacy draft — bez chunków.",
+    id: "wan",
+    label: "Wan 2.2",
+    blurb:
+      "MoE (high + low noise) + lightx2v 4 kroki, bez dźwięku. Dłuższe wideo idzie odcinkami po 81 klatek; opcjonalnie RIFE i upscale.",
   },
 ];
 
 /**
- * Chunk lengths (4n+1) — RTX 5080 16GB / Legion A/B:
- * - Fast 480p + LoRA + Sage KJ: **prefer 81** (mniej reloadów / mniej driftu)
- * - Quality 720p: **prefer 65** (SAFE720 L81 interrupted → provisional 65)
- * - Smoke: 33 (krótki test; UI default duration 2s @16fps ≈33 i tak)
- * Mid 49 zostaje opcją UI gdy 81 za ciężkie z LoRA+Sage.
+ * Długości odcinków Wan (4n+1). 81 klatek przy 16 fps to 5 s,
+ * na RTX 5080 około 2 minut na odcinek przy 832×480.
  */
 export const WAN_CHUNK_SMOKE = 33;
 export const WAN_CHUNK_MID = 49;
 export const WAN_CHUNK_QUALITY_720 = 65;
-/** Preferowany default Fast / pipeline — równy SAFE maxLength. */
+/** Domyślny odcinek Wan 2.2 — równy maxLength. */
 export const WAN_CHUNK_PREFERRED_FAST = 81;
 export const WAN_CHUNK_LENGTH_OPTIONS = [
   WAN_CHUNK_SMOKE,
@@ -92,42 +83,31 @@ export const WAN_CHUNK_LENGTH_OPTIONS = [
 ] as const;
 export type WanChunkLengthOption = (typeof WAN_CHUNK_LENGTH_OPTIONS)[number];
 
-/**
- * Wan 2.1 I2V — length 4n+1 (WanImageToVideo step 4).
- * SAFE maxLength=81 (480p FP8) — dłuższe: planWanChunks.
- * FPS 16 | 24; @24fps/10s ≈ 3 chunki (requestedFrames = duration×fps).
- */
+/** Wan 2.2 I2V — length 4n+1 (WanImageToVideo), dłuższe wideo: planWanChunks. */
 export const WAN_UI_LIMITS = {
   maxWidth: 1280,
   maxHeight: 720,
   maxFps: 24,
   minLength: 17,
-  /** Max klatek na jeden prompt Wan (SAFE 4n+1 @ FP8 480p + offload) */
+  /** Max klatek na jeden prompt Wan (4n+1). */
   maxLength: WAN_CHUNK_PREFERRED_FAST,
-  /**
-   * Fast 480p: 81 jest preferowane (nie „risky”).
-   * Ostrzeżenie VRAM dla Quality 720p → comfortLength720.
-   */
   comfortLength: WAN_CHUNK_PREFERRED_FAST,
-  /** Quality 720p — Legion A/B: L81 interrupted → comfort 65 */
+  /** 720p: odcinek dłuższy niż 65 klatek ryzykuje brak VRAM. */
   comfortLength720: WAN_CHUNK_QUALITY_720,
-  comfortDurationSec: 2,
+  comfortDurationSec: 5,
   comfortFps: 16,
-  defaultDurationSec: 2,
+  defaultDurationSec: 5,
   defaultFps: 16,
   defaultWidth: 832,
   defaultHeight: 480,
-  qualityWidth: 1280,
-  qualityHeight: 720,
   maxDurationSec: 60,
-  note: "Wan: Fast 480p chunki preferuj 81 (4n+1). Quality 720p ≤65. Zalecane: Fast + RealESRGAN×2 + RIFE zamiast native 720p (wolne).",
+  note: "Wan 2.2: odcinki po 81 klatek (4n+1), dłuższe wideo sklejane. 720p wolniej; zwykle lepiej 480p + upscale ×2 + RIFE.",
 } as const;
 
-/** Preferowany maxPerChunk: Fast 480p → 81, Quality 720p → 65. */
+/** Preferowany maxPerChunk: 480p → 81, 720p → 65. */
 export function preferredWanChunkLength(options: {
   width?: number;
   height?: number;
-  model?: string;
   override?: number;
 }): number {
   if (
@@ -138,30 +118,8 @@ export function preferredWanChunkLength(options: {
   }
   const w = options.width ?? WAN_UI_LIMITS.defaultWidth;
   const h = options.height ?? WAN_UI_LIMITS.defaultHeight;
-  const m = (options.model ?? "").toLowerCase();
-  const is720 =
-    w >= 1024 ||
-    h >= 640 ||
-    m.includes("720p") ||
-    m.includes("720_");
+  const is720 = Math.min(w, h) >= 640 || Math.max(w, h) >= 1024;
   return is720 ? WAN_CHUNK_QUALITY_720 : WAN_CHUNK_PREFERRED_FAST;
-}
-
-/** Wybierz UNET 480p vs 720p po nazwie / rozdzielczości. */
-export function resolveWanUnet(options: {
-  model?: string;
-  width?: number;
-  height?: number;
-}): string {
-  const m = options.model?.trim();
-  if (m && m.toLowerCase().includes("wan")) return m;
-  const w = options.width ?? WAN_UI_LIMITS.defaultWidth;
-  const h = options.height ?? WAN_UI_LIMITS.defaultHeight;
-  const shortSide = Math.min(w, h);
-  const longSide = Math.max(w, h);
-  // Fast 480p portrait 480×832 nie jest 720p — short≥640 lub long≥1024
-  if (shortSide >= 640 || longSide >= 1024) return DEFAULT_WAN_UNET_720P;
-  return DEFAULT_WAN_UNET;
 }
 
 export function snapWanFps(fps: number): WanFpsOption {
@@ -171,25 +129,52 @@ export function snapWanFps(fps: number): WanFpsOption {
 }
 
 /**
- * Limity LTXV length (8n+1). Legion SAFE maxLength=121 @ 768×512.
- * Draft / szybszy wariant względem Wan.
+ * LTX-2.5: jedno przejście, 24 fps, czas w pełnych sekundach (klatki = 24·s + 1).
+ * 10 s = 241 klatek — górna granica, którą Legion przechodzi bez dzielenia.
+ * Wymiary wielokrotnością 64 (pierwszy etap liczy w połowie rozdzielczości).
  */
 export const LTX_UI_LIMITS = {
-  maxWidth: 768,
-  maxHeight: 512,
+  maxWidth: 1536,
+  maxHeight: 1536,
+  sizeStep: 64,
   maxFps: 24,
-  minLength: 17,
-  maxLength: 121,
-  comfortLength: 65,
-  comfortDurationSec: 3,
+  minDurationSec: 1,
+  maxDurationSec: 10,
+  /** 24·10 + 1 */
+  maxLength: 241,
+  comfortLength: 121,
+  comfortPixels: 1152 * 768,
+  comfortDurationSec: 5,
   comfortFps: 24,
-  defaultDurationSec: 2,
+  defaultDurationSec: 5,
   defaultFps: 24,
-  defaultWidth: 768,
-  defaultHeight: 512,
-  maxDurationSec: 60,
-  note: "LTX (draft): 1 chunk ≤121 klatek (8n+1). Powyżej — auto chunki (overlap 1) + stitch. Szybszy niż Wan, słabszy fotoreal.",
+  defaultWidth: 1152,
+  defaultHeight: 768,
+  note: "LTX-2.5: obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
 } as const;
+
+/** Wymiar LTX-2.5: wielokrotność 64 w granicach UI. */
+export function snapLtxSize(value: number, max: number = LTX_UI_LIMITS.maxWidth): number {
+  const step = LTX_UI_LIMITS.sizeStep;
+  const v = Math.round((Number.isFinite(value) ? value : step) / step) * step;
+  return Math.min(max, Math.max(256, v));
+}
+
+/** Czas LTX-2.5: pełne sekundy 1–10. */
+export function clampLtxDuration(value: number | undefined | null): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return LTX_UI_LIMITS.defaultDurationSec;
+  }
+  return Math.min(
+    LTX_UI_LIMITS.maxDurationSec,
+    Math.max(LTX_UI_LIMITS.minDurationSec, Math.round(value))
+  );
+}
+
+/** Klatki LTX-2.5 dla czasu w sekundach (24·s + 1). */
+export function ltxFramesForDuration(durationSec: number): number {
+  return clampLtxDuration(durationSec) * LTX_UI_LIMITS.defaultFps + 1;
+}
 
 /**
  * MiniMax image-to-video na POST /v2/video_generation (pay-as-you-go).
@@ -298,9 +283,8 @@ const MINIMAX_BY_ID = new Map<MinimaxVideoEngineId, MinimaxEngineSpec>(
 );
 
 export const VIDEO_ENGINE_IDS = [
-  "wan",
   "ltx",
-  "svd",
+  "wan",
   ...MINIMAX_VIDEO_ENGINES.map((spec) => spec.id),
 ] as const satisfies readonly VideoEngineId[];
 
@@ -410,27 +394,10 @@ export function videoEngineSkipsComfyHealth(
   return isMinimaxVideoEngine(engine);
 }
 
-export const SVD_UI_LIMITS = {
-  maxDurationSec: 8,
-  maxWidth: 576,
-  maxHeight: 576,
-  maxFps: 30,
-  schemaMaxFrames: 4096,
-  minFrames: 1,
-  comfortDurationSec: 4,
-  comfortFps: 12,
-  comfortFrames: 25,
-  defaultDurationSec: 2,
-  defaultFps: 6,
-  defaultWidth: 512,
-  defaultHeight: 512,
-  note: "SVD: legacy krótki draft (bez chunków). Obraz startowy w Comfy input.",
-} as const;
-
 /** Zaokrąglij do 4n+1 (WanImageToVideo). */
 export function snapWanLength(
   frames: number,
-  maxPerChunk = WAN_UI_LIMITS.maxLength
+  maxPerChunk: number = WAN_UI_LIMITS.maxLength
 ): number {
   const clamped = Math.min(
     maxPerChunk,
@@ -444,23 +411,6 @@ export function snapWanLength(
   );
 }
 
-/** Zaokrąglij do 8n+1 w limicie min…maxPerChunk. */
-export function snapLtxLength(
-  frames: number,
-  maxPerChunk = LTX_UI_LIMITS.maxLength
-): number {
-  const clamped = Math.min(
-    maxPerChunk,
-    Math.max(LTX_UI_LIMITS.minLength, Math.round(frames))
-  );
-  const n = Math.round((clamped - 1) / 8);
-  const snapped = n * 8 + 1;
-  return Math.min(
-    maxPerChunk,
-    Math.max(LTX_UI_LIMITS.minLength, snapped)
-  );
-}
-
 export function maxWanDurationAtFps(fps: number): number {
   const f = Math.min(
     Math.max(Math.round(fps) || WAN_UI_LIMITS.defaultFps, 1),
@@ -469,30 +419,16 @@ export function maxWanDurationAtFps(fps: number): number {
   return Math.floor((WAN_UI_LIMITS.maxLength / f) * 10) / 10;
 }
 
-export function maxLtxDurationAtFps(fps: number): number {
-  const f = Math.min(
-    Math.max(Math.round(fps) || LTX_UI_LIMITS.defaultFps, 1),
-    LTX_UI_LIMITS.maxFps
-  );
-  return Math.floor((LTX_UI_LIMITS.maxLength / f) * 10) / 10;
-}
-
 export function effectiveDurationSec(frames: number, fps: number): number {
   const f = Math.max(1, fps);
   return Math.round((frames / f) * 100) / 100;
 }
 
 export function isVideoEngine(value: unknown): value is VideoEngineId {
-  return (
-    value === "wan" ||
-    value === "ltx" ||
-    value === "svd" ||
-    isMinimaxVideoEngine(value)
-  );
+  return value === "wan" || value === "ltx" || isMinimaxVideoEngine(value);
 }
 
-export function isChunkedVideoEngine(
-  value: VideoEngineId
-): value is "wan" | "ltx" {
-  return value === "wan" || value === "ltx";
+/** Silniki, które idą przez pipeline odcinków (tylko Wan; LTX-2.5 to jedno przejście). */
+export function isChunkedVideoEngine(value: VideoEngineId): value is "wan" {
+  return value === "wan";
 }

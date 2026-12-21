@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { HealthPanel } from "@/components/studio/health-panel";
 import { checkComfyHealth } from "@/lib/studio/comfy-client";
-import { getStudioPublicConfigAsync } from "@/lib/studio/config";
+import { getStudioPublicConfigAsync, maskComfyUrl } from "@/lib/studio/config";
 
 export const dynamic = "force-dynamic";
 
@@ -19,12 +19,12 @@ export default async function StudioDashboardPage() {
         <DashLink
           href="/generate"
           title="Nowy obraz"
-          desc="Flux.2 Dev (fp8) — prompt, model, seed. Limit ~16 GB VRAM."
+          desc="FLUX 3 Klein z rozpisywaniem promptu, MOSS-Image albo Flux.2 Dev."
         />
         <DashLink
           href="/video"
           title="Wideo"
-          desc="Wan I2V Fast 480p (+ Smooth 24 / RIFE) — limity 16 GB."
+          desc="LTX-2.5 z dźwiękiem, Wan 2.2 albo chmurowy MiniMax H3."
         />
         <DashLink
           href="/models"
@@ -43,7 +43,7 @@ export default async function StudioDashboardPage() {
         <ul className="space-y-1 text-sm text-stone-500">
           <li>
             ComfyUI ({config.comfyRemote ? "zdalny" : "lokalny"}):{" "}
-            <code className="text-stone-300">{config.comfyUrl}</code>
+            <code className="text-stone-300">{maskComfyUrl(config.comfyUrl)}</code>
           </li>
           <li>
             Modele:{" "}

@@ -13,6 +13,7 @@ import {
   startMinimaxVideo,
 } from "@/lib/studio/minimax-video";
 import { preparePromptForModel } from "@/lib/studio/prompt-boost";
+import { resolveImageEngine } from "@/lib/studio/image-engines";
 import { generateBodySchema } from "@/lib/studio/schemas";
 import {
   buildWorkflow,
@@ -127,6 +128,11 @@ export async function POST(request: Request) {
       prompt: parsed.data.prompt,
       negativePrompt: parsed.data.negativePrompt,
       kind: parsed.data.kind,
+      engine:
+        parsed.data.kind === "video"
+          ? planVideo(parsed.data).engine
+          : resolveImageEngine(parsed.data.model),
+      upsample: parsed.data.upsample,
     });
 
     const bodyForComfy = {
@@ -159,15 +165,6 @@ export async function POST(request: Request) {
       copiedFromOutput,
       sourceUsed,
       videoPlan,
-      // Debug deploy: potwierdź loader na prod
-      videoLoader:
-        parsed.data.kind === "video"
-          ? (
-              (workflow["37"] as { class_type?: string } | undefined)?.class_type ??
-              (workflow["10"] as { class_type?: string } | undefined)?.class_type ??
-              (workflow["1"] as { class_type?: string } | undefined)?.class_type
-            )
-          : undefined,
       ltxChunkIndex: parsed.data.ltxChunkIndex,
       ltxChunkLength: parsed.data.ltxChunkLength,
       modelPrompt: boost.modelPrompt,

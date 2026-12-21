@@ -9,6 +9,9 @@ const bodySchema = z.object({
   prompt: z.string().max(4000).default(""),
   negativePrompt: z.string().max(4000).optional().default(""),
   kind: z.enum(["image", "video"]).optional().default("image"),
+  /** flux3 | moss | flux2 | ltx | wan | id MiniMax */
+  engine: z.string().max(40).optional(),
+  upsample: z.boolean().optional(),
 });
 
 /** Podgląd / przygotowanie promptu PL→EN bez kolejkowania Comfy. */
@@ -43,6 +46,8 @@ export async function POST(request: Request) {
     prompt: parsed.data.prompt,
     negativePrompt: parsed.data.negativePrompt,
     kind: parsed.data.kind,
+    engine: parsed.data.engine,
+    upsample: parsed.data.upsample,
   });
 
   return NextResponse.json({ ok: true, ...result });

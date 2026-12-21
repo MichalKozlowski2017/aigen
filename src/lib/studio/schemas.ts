@@ -12,7 +12,7 @@ export const generateBodySchema = z.object({
   batch: z.number().int().min(1).max(4).optional().default(1),
   steps: z.number().int().min(1).max(60).optional(),
   cfg: z.number().min(1).max(30).optional(),
-  /** Sekundy klipu — tylko video (UI do 60s; SVD/VRAM może nie uciągnąć) */
+  /** Sekundy klipu — tylko video (LTX-2.5: 1–10 s, Wan: do 60 s odcinkami) */
   durationSec: z.number().min(1).max(60).optional(),
   fps: z.number().int().min(1).max(30).optional(),
   /** Nazwa pliku w ComfyUI input (po uploadzie lub już obecna) */
@@ -25,40 +25,24 @@ export const generateBodySchema = z.object({
       type: z.string().max(40).optional().default("output"),
     })
     .optional(),
-  /** Silnik wideo: wan | ltx | svd albo opcja MiniMax (model + rozdzielczość, pay-as-you-go). */
+  /**
+   * Rozpisywanie promptu modelem językowym w ComfyUI: FLUX 3 (Qwen 3.5 9B upsampler)
+   * i LTX-2.5 (Gemma 4 E2B). Domyślnie włączone.
+   */
+  upsample: z.boolean().optional().default(true),
+  /** Silnik wideo: ltx | wan albo opcja MiniMax (model + rozdzielczość, pay-as-you-go). */
   videoEngine: z.enum(VIDEO_ENGINE_IDS).optional(),
   /**
    * Bajty obrazu startowego (data URI) dla MiniMax, gdy Comfy jest offline.
-   * Nie wysyłaj tego pola dla Wan / LTX / SVD.
+   * Nie wysyłaj tego pola dla LTX / Wan.
    */
   startImageDataUrl: z.string().max(8_000_000).optional(),
-  /** CodeFormer (facerestore_cf) na klatkach przed VHS — per chunk */
-  faceRestore: z.boolean().optional().default(false),
-  /** CodeFormer fidelity 0–1 (niżej = mocniejszy restore) */
-  faceRestoreFidelity: z.number().min(0).max(1).optional(),
-  /** Preset Wan: fast-480p | fast-upscale | smooth-24 | quality-720p | quality-24-native */
-  qualityPreset: z
-    .enum([
-      "fast-480p",
-      "fast-upscale",
-      "smooth-24",
-      "quality-720p",
-      "quality-24-native",
-    ])
-    .optional(),
-  /**
-   * Fast: lightx2v distill LoRA (LoraLoaderModelOnly) gdy plik na Comfy.
-   * false = Quality / wymuś bez LoRA. true = wymuś próbę. undefined = z presetu.
-   * Gdy LoRA aktywna: serwer wymusza CFG=1, steps 4–8 i geometrię 480p
-   * (API cfg=6 / 720p nie nadpisze).
-   */
-  wanDistillLora: z.boolean().optional(),
   /** Po stitch: Comfy RIFE 16→24 (graceful jeśli node brak) */
   postRife: z.boolean().optional().default(false),
   /** Po stitch: RealESRGAN / upscale 2× (graceful) */
   postUpscale: z.boolean().optional().default(false),
-  /** Długość jednego chunka (Wan 4n+1 ≤81 / LTX 8n+1 ≤121) */
-  ltxChunkLength: z.number().int().min(9).max(121).optional(),
+  /** Długość jednego odcinka w klatkach (Wan 4n+1 ≤81 / LTX-2.5 24·s+1 ≤241) */
+  ltxChunkLength: z.number().int().min(9).max(241).optional(),
   /**
    * Preferowany max klatek/chunk przy planowaniu (Wan).
    * Fast default 81; Quality720 65; smoke 33. UI opcja nie psuje short smoke.
@@ -66,7 +50,7 @@ export const generateBodySchema = z.object({
   maxPerChunk: z.number().int().min(17).max(81).optional(),
   /**
    * Orientacja UI: Auto (z obrazu/dims) | Pion | Poziom.
-   * Wymusza 480×832 / 832×480 (Fast) albo 720×1280 / 1280×720 (Quality 720p).
+   * Wymusza 480×832 / 832×480 (Wan 2.2) albo 768×1152 / 1152×768 (LTX-2.5).
    */
   orientation: z.enum(["auto", "portrait", "landscape"]).optional(),
   /** Zapisz ostatnią klatkę (SaveImage) do kontynuacji chunków */
@@ -89,7 +73,7 @@ export const stitchBodySchema = z.object({
   fps: z.number().int().min(1).max(60).default(24),
   /** Ile pierwszych klatek pominąć w clipach 2…N (overlap) */
   overlapFrames: z.number().int().min(0).max(8).default(1),
-  filenamePrefix: z.string().max(120).optional().default("studio/video-ltx-stitched"),
+  filenamePrefix: z.string().max(120).optional().default("studio/video-wan-stitched"),
 });
 
 export type GenerateBody = z.infer<typeof generateBodySchema>;

@@ -26,7 +26,7 @@ $lnk.TargetPath = "powershell.exe"
 $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File `"$stack`" -ComfyRoot `"$ComfyRoot`""
 $lnk.WorkingDirectory = $ComfyRoot
 $lnk.WindowStyle = 7
-$lnk.Description = "AIGen: ComfyUI + cloudflared + queue worker"
+$lnk.Description = "AIGen: ComfyUI + queue worker"
 $lnk.Save()
 
 Write-Host "Utworzono skrot: $lnkPath"

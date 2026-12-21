@@ -44,7 +44,8 @@ const LOADER_TYPES = new Set([
   "VAELoader",
   "CLIPVisionLoader",
   "CheckpointLoaderSimple",
-  "ImageOnlyCheckpointLoader",
+  "LatentUpscaleModelLoader",
+  "LoraLoaderModelOnly",
   "DualCLIPLoader",
   "LoraLoader",
   "ControlNetLoader",
@@ -62,10 +63,21 @@ const PREP_TYPES = new Set([
   "RandomNoise",
   "KSamplerSelect",
   "WanImageToVideo",
-  "LTXVImgToVideo",
+  "LTXVImgToVideoInplace",
   "LTXVConditioning",
-  "LTXVScheduler",
-  "SVD_img2vid_Conditioning",
+  "LTXVPreprocess",
+  "LTXVEmptyLatentAudio",
+  "LTXVConcatAVLatent",
+  "LTXVSeparateAVLatent",
+  "EmptyLTXVLatentVideo",
+  "ManualSigmas",
+  "ResizeImageMaskNode",
+  "ComfyMathExpression",
+  "ComfySwitchNode",
+  "PrimitiveInt",
+  "PrimitiveBoolean",
+  "PrimitiveStringMultiline",
+  "ConditioningZeroOut",
   "ModelSamplingSD3",
 ]);
 
@@ -112,9 +124,14 @@ export function polishNodeLabel(classType: string | null | undefined): string {
     CLIPTextEncode: "kodowanie promptu",
     CLIPVisionEncode: "kodowanie obrazu (vision)",
     WanImageToVideo: "przygotowanie Wan I2V",
-    LTXVImgToVideo: "przygotowanie LTX",
-    LTXVConditioning: "conditioning LTX",
-    SVD_img2vid_Conditioning: "conditioning SVD",
+    LTXVImgToVideoInplace: "przygotowanie LTX-2.5",
+    LTXVConditioning: "conditioning LTX-2.5",
+    LTXVLatentUpsampler: "upscale latentu ×2",
+    LTXVAudioVAEDecode: "dekodowanie dźwięku",
+    TextGenerateV2: "rozpisywanie promptu",
+    TextGenerateLTX2Prompt: "rozpisywanie promptu",
+    CreateVideo: "składanie wideo z dźwiękiem",
+    SaveVideo: "zapisywanie wideo",
     FluxGuidance: "Flux guidance",
     SamplerCustomAdvanced: "sampling",
     SamplerCustom: "sampling",
@@ -277,8 +294,7 @@ export function engineLabelFromId(
   engine: string | null | undefined
 ): string | null {
   if (!engine) return null;
-  if (engine === "wan") return "Wan";
-  if (engine === "ltx") return "LTX";
-  if (engine === "svd") return "SVD";
+  if (engine === "wan") return "Wan 2.2";
+  if (engine === "ltx") return "LTX-2.5";
   return engine;
 }

@@ -1,24 +1,18 @@
 import Link from "next/link";
 import { GenerateForm } from "@/components/studio/generate-form";
 import {
-  getDefaultCheckpoint,
   getDefaultImageModel,
   getStudioPublicConfigAsync,
 } from "@/lib/studio/config";
 import {
-  FLUX_UI_NOTE,
-  FLUX_WAN_RAM_THRASH_TIP,
-  buildImageModelOptions,
-} from "@/lib/studio/flux";
-import { listInstalledCheckpoints } from "@/lib/studio/models";
+  IMAGE_MODEL_OPTIONS,
+  IMAGE_VIDEO_RAM_TIP,
+} from "@/lib/studio/image-engines";
 
 export const dynamic = "force-dynamic";
 
 export default async function StudioGeneratePage() {
-  const checkpoints = await listInstalledCheckpoints();
-  const sdxlDefault = getDefaultCheckpoint();
   const defaultModel = getDefaultImageModel();
-  const imageModels = buildImageModelOptions(sdxlDefault, checkpoints);
   const { comfyUrl } = await getStudioPublicConfigAsync();
 
   return (
@@ -35,24 +29,25 @@ export default async function StudioGeneratePage() {
         </h1>
         <p className="max-w-2xl text-stone-400">
           Domyślnie{" "}
-          <strong className="font-medium text-stone-300">Flux.2 Dev (fp8)</strong>{" "}
-          — SDXL zostaje w liście modeli. Wagi:{" "}
+          <strong className="font-medium text-stone-300">FLUX 3 Klein</strong>{" "}
+          z rozpisywaniem promptu (kilka sekund na obraz). Do wyboru też{" "}
+          <strong className="font-medium text-stone-300">MOSS-Image</strong> (z
+          negatywem) i{" "}
+          <strong className="font-medium text-stone-300">Flux.2 Dev</strong>{" "}
+          (wolniejszy, licencja niekomercyjna). Wagi:{" "}
           <Link href="/models" className="text-teal-300/90 hover:underline">
             Modele
           </Link>
           .
         </p>
-        <p className="max-w-2xl text-sm text-amber-200/75">{FLUX_UI_NOTE}</p>
         <p className="max-w-2xl text-sm text-amber-200/75">
-          {FLUX_WAN_RAM_THRASH_TIP}
+          {IMAGE_VIDEO_RAM_TIP}
         </p>
       </header>
       <GenerateForm
         defaultModel={defaultModel}
-        checkpoints={checkpoints}
-        imageModels={imageModels}
+        imageModels={IMAGE_MODEL_OPTIONS}
         kind="image"
-        imageLimitsNote={FLUX_UI_NOTE}
         comfyUrl={comfyUrl}
       />
     </div>

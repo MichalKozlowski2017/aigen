@@ -161,7 +161,7 @@ export async function listGalleryFromComfy(options: {
   const errors: string[] = [];
   let indexCount = 0;
 
-  // 1) Indeks — mały JSON, najstabilniejszy przez Quick Tunnel.
+  // 1) Indeks — mały JSON, najstabilniejszy przez tunel.
   if (options.refresh) {
     invalidateGalleryIndexCache();
   }
@@ -193,7 +193,7 @@ export async function listGalleryFromComfy(options: {
   }
 
   // 2–3) Historia + /internal/files tylko gdy indeks pusty/skąpy.
-  // Przy zdrowym indeksie pomijamy flaky endpointy (Quick Tunnel timeouty).
+  // Przy zdrowym indeksie pomijamy flaky endpointy (timeouty tunelu).
   const needLiveSources = indexCount < Math.min(limit, 8);
 
   if (needLiveSources) {

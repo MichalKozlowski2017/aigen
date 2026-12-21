@@ -1,5 +1,5 @@
 /**
- * Smoke: friendlyComfyError must NOT map Wan CLIPLoader dumps to SVD.
+ * Smoke: friendlyComfyError — czytelne kody dla typowych błędów (bez fałszywych trafień na CLIPLoader).
  *
  *   npx --yes tsx scripts/smoke-comfy-errors.ts
  */
@@ -24,12 +24,6 @@ function assertNotSvd(label: string, raw: unknown, engine?: string) {
     `${label}: SVD copy in hint — ${f.hint}`
   );
   console.log(`OK  ${label} → [${f.code}] ${f.message.slice(0, 100)}`);
-}
-
-function assertIsSvd(label: string, raw: unknown) {
-  const f = friendlyComfyError(raw, { engine: "svd" });
-  assert(f.code === "svd_loader_mismatch", `${label}: expected svd, got ${f.code}`);
-  console.log(`OK  ${label} → [${f.code}]`);
 }
 
 // Wan CLIPLoader value_not_in_list — previously false-positive SVD
@@ -92,24 +86,6 @@ assertNotSvd("wan_both_clip_nodes_plus_ksampler", {
   assert(/ImageFromBatch/i.test(f.message + (f.details ?? "")), "imagefrombatch dump");
   console.log(`OK  imagefrombatch → [${f.code}] ${f.message.slice(0, 100)}`);
 }
-
-// Real SVD mismatch — still SVD when context/engine says so
-assertIsSvd("svd_real_mismatch", {
-  error: { message: "Prompt outputs failed validation" },
-  node_errors: {
-    "3": {
-      class_type: "SVD_img2vid_Conditioning",
-      errors: [
-        {
-          type: "return_type_mismatch",
-          message:
-            "Return type mismatch between linked nodes: CLIP, CLIP_VISION",
-          details: "clip_vision, CLIP != CLIP_VISION",
-        },
-      ],
-    },
-  },
-});
 
 // Same mismatch on Wan engine — type_mismatch, NOT svd copy
 {

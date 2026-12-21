@@ -1,6 +1,6 @@
 /**
  * Ostatnia rodzina silnika (Obraz vs Wideo) — localStorage.
- * Przy zmianie Flux/SDXL ↔ Wan/LTX/SVD Studio woła Comfy /free przed jobem.
+ * Przy zmianie Obraz (FLUX 3 / MOSS / Flux.2) ↔ Wideo (LTX-2.5 / Wan 2.2) Studio woła Comfy /free przed jobem.
  */
 
 export const LAST_ENGINE_FAMILY_KEY = "aigen.lastEngineFamily";

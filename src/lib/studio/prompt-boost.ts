@@ -1,5 +1,7 @@
 /**
- * PL → EN + lekki boost pod SDXL / SVD / Wan.
+ * PL → EN + lekki boost zależny od silnika.
+ * FLUX 3 i LTX-2.5 rozpisują prompt same (upsampler w ComfyUI) — dostają tylko tłumaczenie.
+ * MOSS / Flux.2: dopisek jakości. Wan 2.2 i MiniMax: guard kamery + negatyw Wan.
  * Bez płatnego klucza: MyMemory (public). Opcjonalnie LibreTranslate (self-host)
  * lub OpenAI, gdy jest OPENAI_API_KEY. Translate fail → oryginał + warning.
  * Wideo: guard static camera / medium shot + negatyw (hands / zoom / shake).
@@ -359,12 +361,19 @@ export type PreparePromptInput = {
   prompt: string;
   negativePrompt?: string;
   kind?: PromptBoostKind;
+  /**
+   * Silnik docelowy: obraz (flux3 | moss | flux2) albo wideo (ltx | wan | id MiniMax).
+   * Brak = zachowanie jak dla MOSS / Wan.
+   */
+  engine?: string;
+  /** Czy w ComfyUI działa upsampler promptu (FLUX 3, LTX-2.5). */
+  upsample?: boolean;
   /** Wymuś próbę tłumaczenia nawet bez detekcji PL. */
   forceTranslate?: boolean;
 };
 
 /**
- * Przygotowuje prompt (i negatyw) pod SDXL/SVD: detekcja PL → EN + lekki boost.
+ * Przygotowuje prompt (i negatyw): detekcja PL → EN + boost zależny od silnika.
  */
 export async function preparePromptForModel(
   input: PreparePromptInput
@@ -392,10 +401,19 @@ export async function preparePromptForModel(
     provider = "none";
   }
 
-  const { text: boostedPrompt, boosted } = appendQualityBoost(modelPrompt, kind);
-  modelPrompt = boostedPrompt;
+  const engine = input.engine?.trim().toLowerCase() ?? "";
+  // FLUX 3 / LTX-2.5: model sam rozpisuje prompt (albo user chce go dosłownie)
+  const selfDescribing = engine === "flux3" || engine === "ltx";
+  const wanStyleVideo = kind === "video" && engine !== "ltx";
 
-  if (kind === "video") {
+  let boosted = false;
+  if (!selfDescribing) {
+    const out = appendQualityBoost(modelPrompt, kind);
+    modelPrompt = out.text;
+    boosted = out.boosted;
+  }
+
+  if (wanStyleVideo) {
     const guarded = appendVideoCameraGuard(modelPrompt);
     modelPrompt = guarded.text;
   }
@@ -417,7 +435,7 @@ export async function preparePromptForModel(
     }
   }
 
-  if (kind === "video") {
+  if (wanStyleVideo) {
     modelNegative = mergeWanNegative(modelNegative);
   }
 

@@ -19,7 +19,8 @@ export default async function StudioModelsPage() {
           Modele
         </h1>
         <p className="max-w-2xl text-stone-400">
-          Flux (UNET + CLIP + VAE), SDXL, SVD i LoRA pod ~16 GB VRAM. Na Vercel status
+          Wagi silników Studio: FLUX 3 Klein, MOSS-Image i Flux.2 Dev (obraz) oraz
+          LTX-2.5 i Wan 2.2 (wideo), pod RTX 5080 16 GB + 64 GB RAM. Na Vercel status
           pochodzi z ComfyUI przez tunel; lokalnie możesz też skanować dysk i pobierać.
         </p>
       </header>

@@ -1,77 +1,56 @@
-# Legion — autostart Comfy + tunnel + worker
+# Legion: autostart ComfyUI + queue worker
 
-Skrypty PowerShell pod Windows (RTX Legion). Skopiuj folder `scripts/legion/` do ComfyUI albo wołaj z repo z `-ComfyRoot`.
+Skrypty PowerShell pod Windows (Legion, RTX 5080). Skopiuj folder `scripts/legion/` do ComfyUI albo wołaj z repo z `-ComfyRoot`.
 
 ## Szybki start (jeden skrypt)
 
 ```powershell
-cd C:\Users\mkozl\Sites\ComfyUI
-# albo z repo aigen:
 powershell -ExecutionPolicy Bypass -File scripts\legion\start-comfy-stack.ps1 -ComfyRoot "C:\Users\mkozl\Sites\ComfyUI"
 ```
 
 Robi:
 
-1. ComfyUI na `127.0.0.1:8188` (jeśli nie działa)
-2. `cloudflared tunnel --url …` + zapis URL → `logs\cloudflared-tunnel-url.txt`
-3. `aigen-queue-worker.py` (jeśli plik istnieje; czyści **stale PID** po reboocie)
+1. ComfyUI na `127.0.0.1:8188` (jeśli nie działa).
+2. `aigen-queue-worker.py` (jeśli plik istnieje; czyści nieaktualny PID po restarcie) i watcher indeksu galerii.
 
-## Autostart po reboocie
+Skrypt niczego nie publikuje. Panel na Vercel łączy się przez **Tailscale Funnel**, ustawiony raz:
+
+```powershell
+tailscale funnel --bg --set-path /<sekretna-sciezka> http://127.0.0.1:8188
+tailscale funnel status
+```
+
+`COMFYUI_URL` w Vercel = `https://<maszyna>.<tailnet>.ts.net/<sekretna-sciezka>` (bez ukośnika na końcu). Adres jest stały, więc po restarcie Legiona nic nie trzeba zmieniać.
+
+## Autostart po restarcie
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\legion\install-startup-shortcut.ps1 -ComfyRoot "C:\Users\mkozl\Sites\ComfyUI"
 ```
 
-Albo ręcznie: Task Scheduler → At log on → ta sama komenda `start-comfy-stack.ps1`.
+Albo ręcznie: Harmonogram zadań → Przy logowaniu → ta sama komenda `start-comfy-stack.ps1`.
 
-## COMFYUI_URL — Quick vs Named
+## Queue worker (`aigen-queue-worker.py`)
 
-### Quick Tunnel (domyślnie w `start-comfy-stack.ps1`)
+Przesuwa długie filmy **Wan 2.2** (odcinki po 81 klatek) bez przeglądarki: po odcinku zapisuje ostatnią klatkę, kolejkuje następny, na końcu skleja ffmpeg. Graf jest taki sam jak w panelu (`txt2video-wan.json`): 2× UNET (high/low noise) + LoRA lightx2v 4 kroki, `KSamplerAdvanced` 0→2 i 2→4, CFG 1, euler/simple, shift 5. Bez CLIP Vision i bez CodeFormer.
 
-`*.trycloudflare.com` **zmienia hostname** po restarcie `cloudflared`.
+- Film z jednego odcinka jest kopiowany bez ponownego kodowania.
+- **LTX-2.5** generuje całe wideo jednym zadaniem (z dźwiękiem) i nie przechodzi przez workera.
+- Test: `python scripts\aigen-queue-worker.py --smoke` (2 odcinki po 17 klatek).
 
-**Bez domeny — auto-publish (zalecane):**
-
-1. Vercel: `COMFY_URL_UPDATE_SECRET` (+ opcjonalnie Vercel KV)
-2. Legion ENV: `AIGEN_PANEL_URL` + ten sam sekret
-3. `start-comfy-stack.ps1` → `publish-comfy-url.ps1` → `POST /api/settings/comfy-url`
-
-Ręcznie:
-
-```powershell
-powershell -File scripts\legion\publish-comfy-url.ps1 -ComfyRoot "C:\Users\mkozl\Sites\ComfyUI"
-```
-
-Szczegóły: [`docs/named-cloudflare-tunnel.md`](../../docs/named-cloudflare-tunnel.md#bez-domeny-auto-sync-quick-tunnel).
-
-### Named Tunnel (zalecane gdy jest domena — stały URL)
-
-Pełna instrukcja: [`docs/named-cloudflare-tunnel.md`](../../docs/named-cloudflare-tunnel.md).
-
-Skrót:
-
-1. `cloudflared tunnel login` → `cloudflared tunnel create comfyui-legion`
-2. Config + DNS na `comfy.your-domain.com` → `http://127.0.0.1:8188`
-3. Autostart: `cloudflared tunnel run comfyui-legion` (osobno) **albo** `start-comfy-stack.ps1 -SkipTunnel` + Named w Startup
-4. Vercel **raz**: `COMFYUI_URL=https://comfy.your-domain.com` (bez trailing slash)
-
-Po Named nie musisz klepać Settings po reboocie Legionu.
-
-## Galeria po reboocie
+## Galeria po restarcie
 
 `/history` Comfy jest puste po restarcie. Trwały indeks:
 
 - plik Comfy: `input/aigen-gallery-index.json`
-- **Panel** dopisuje po jobach obrazów (`/api/jobs`) i po `finishStitch` na Vercel
-- **Queue worker** (Legion) **nie** dopisywał indeksu — `start-queue-worker.ps1` odpala też
-  `aigen-gallery-index-watcher.py`, który przy `status=completed` dopisuje outputs lokalnie
-- Pełny re-scan dysku: `python scripts/seed-comfy-gallery-index.py --comfy-url http://127.0.0.1:8188`
+- **panel** dopisuje wyniki po zadaniach (`/api/jobs`) i po sklejeniu odcinków
+- **queue worker** dopisuje przez `aigen-gallery-index-watcher.py` (start z `start-queue-worker.ps1`)
+- pełny skan dysku: `python scripts/seed-comfy-gallery-index.py --comfy-url http://127.0.0.1:8188`
 
-Panel (Vercel) czyta **najpierw indeks** (krótki cache), potem opcjonalnie historię / `/internal/files` tylko gdy indeks pusty/skąpy.
+Panel czyta **najpierw indeks** (krótki cache), potem historię i `/internal/files`, gdy indeks jest pusty.
 
-### Odśwież indeks (ops)
+### Odświeżenie indeksu
 
-1. W UI Galeria → **Odśwież indeks** (cache bust + ponowny odczyt `/view`)
-2. Pełny skan `output/` (gdy brakuje starych plików): seed na Legionie jak wyżej
-3. Opcjonalny in-process patch workera: `python scripts/legion/patch-queue-worker-gallery.py --comfy-root …`
-   (preferuj watcher — nie wymaga edycji workera)
+1. W panelu: Galeria → **Odśwież indeks**.
+2. Pełny skan `output/` (gdy brakuje starych plików): seed na Legionie jak wyżej.
+3. Opcjonalnie: `python scripts/legion/patch-queue-worker-gallery.py --comfy-root …` (lepiej watcher, bo nie zmienia workera).

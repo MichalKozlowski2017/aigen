@@ -4,16 +4,17 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import type { JobProgress } from "@/lib/studio/comfy-client";
 import {
-  DEFAULT_SDXL_NEGATIVE,
+  DEFAULT_LTX_NEGATIVE,
+  DEFAULT_MOSS_NEGATIVE,
   DEFAULT_WAN_NEGATIVE,
   VIDEO_CAMERA_GUARD,
 } from "@/lib/studio/defaults";
 import {
-  FLUX_MODEL_ID,
-  FLUX_WAN_RAM_THRASH_TIP,
-  isFluxModel,
+  IMAGE_VIDEO_RAM_TIP,
+  getImageEngine,
+  resolveImageEngine,
   type ImageModelOption,
-} from "@/lib/studio/flux";
+} from "@/lib/studio/image-engines";
 import {
   IMAGE_DIMENSION_MAX,
   IMAGE_DIMENSION_MIN,
@@ -32,16 +33,14 @@ import {
   DEFAULT_VIDEO_ENGINE,
   LTX_UI_LIMITS,
   MINIMAX_API_KEY_ENV,
-  SVD_UI_LIMITS,
   VIDEO_ENGINE_OPTIONS,
+  clampLtxDuration,
   clampMinimaxDuration,
   formatUsdPerSec,
   getMinimaxEngine,
   isMinimaxVideoEngine,
   minimaxEstimatedUsd,
   minimaxUiLimits,
-  DEFAULT_WAN_FAST_STEPS,
-  DEFAULT_WAN_QUALITY_PRESET,
   VIDEO_ORIENTATION_LAST_KEY,
   VIDEO_ORIENTATION_OPTIONS,
   VIDEO_ORIENTATION_STORAGE_KEY,
@@ -50,37 +49,22 @@ import {
   WAN_CHUNK_QUALITY_720,
   WAN_CHUNK_SMOKE,
   WAN_FPS_OPTIONS,
-  WAN_QUALITY_PRESETS_UI,
   WAN_UI_LIMITS,
-  applyWanOrientationSize,
-  getWanQualityPreset,
+  applyVideoOrientationSize,
   isChunkedVideoEngine,
   parseVideoOrientationMode,
   parseVideoOrientationResolved,
   planLtxVideo,
   planMinimaxVideo,
-  planSvdVideo,
   planWanVideo,
   resolveVideoOrientation,
   snapWanFps,
-  wanSizeForOrientation,
+  videoSizeForOrientation,
   type VideoEngineId,
   type VideoOrientationMode,
   type VideoOrientationResolved,
   type WanChunkLengthOption,
-  type WanQualityPresetId,
 } from "@/lib/studio/workflow-builder";
-import {
-  DEFAULT_LTX_CHECKPOINT,
-  DEFAULT_WAN_UNET,
-  DEFAULT_WAN_UNET_720P,
-} from "@/lib/studio/video-engines";
-import {
-  WAN_DISTILL_STEPS_MAX,
-  WAN_DISTILL_STEPS_MIN,
-  coerceWanFast480pGeometry,
-  wantsWanDistill,
-} from "@/lib/studio/wan-distill";
 import {
   ImageNormalizeError,
   UPLOAD_MAX_EDGE,
@@ -90,6 +74,11 @@ import {
   mergeJobProgressWithWs,
   useComfyWsProgress,
 } from "@/components/studio/use-comfy-ws-progress";
+
+/** Czas startu zadania (poza renderem — reguła react-hooks/purity). */
+function currentTimeMs(): number {
+  return Date.now();
+}
 
 async function fileToDataUrl(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -131,7 +120,7 @@ type JobOutput = {
   url?: string;
 };
 
-/** Wan chunk ~15–20+ min; 2 chunki + stitch → długi deadline. */
+/** Wan 2.2: ~2 min na odcinek; długie wideo + post → długi deadline. */
 const JOB_POLL_INTERVAL_MS = 2_000;
 const JOB_POLL_MAX_MS = 90 * 60 * 1_000;
 const PIPELINE_STORAGE_KEY = "aigen.videoPipeline";
@@ -155,12 +144,10 @@ type StartImageSource = {
 
 type Props = {
   defaultModel: string;
-  checkpoints: string[];
-  /** Prefabrykowane opcje Obraz (Flux + SDXL + checkpointy). */
+  /** Silniki obrazu (FLUX 3, MOSS, Flux.2). */
   imageModels?: ImageModelOption[];
   kind?: "image" | "video";
   videoLimitsNote?: string;
-  imageLimitsNote?: string;
   /** Publiczny COMFYUI_URL — live WS progress (sampling i/N). */
   comfyUrl?: string | null;
   /** Czy serwer ma MINIMAX_API_KEY. Samej wartości nie dostajemy. */
@@ -169,34 +156,26 @@ type Props = {
 
 export function GenerateForm({
   defaultModel,
-  checkpoints,
   imageModels,
   kind = "image",
   videoLimitsNote,
-  imageLimitsNote,
   comfyUrl = null,
   minimaxConfigured = false,
 }: Props) {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(defaultModel);
-  const fluxSelected = kind === "image" && isFluxModel(model);
-  const [negativePrompt, setNegativePrompt] = useState(
-    kind === "image" && !isFluxModel(defaultModel) ? DEFAULT_SDXL_NEGATIVE : ""
-  );
+  const imageSpec =
+    kind === "image" ? getImageEngine(resolveImageEngine(model)) : null;
+  const [negativePrompt, setNegativePrompt] = useState("");
   const [videoEngine, setVideoEngine] = useState<VideoEngineId>(
-    kind === "video" ? DEFAULT_VIDEO_ENGINE : "svd"
+    DEFAULT_VIDEO_ENGINE
   );
-  const [faceRestore, setFaceRestore] = useState(false);
-  const [faceRestoreFidelity, setFaceRestoreFidelity] = useState(0.5);
-  const [qualityPreset, setQualityPreset] = useState<WanQualityPresetId>(
-    DEFAULT_WAN_QUALITY_PRESET
-  );
-  const [steps, setSteps] = useState<number>(DEFAULT_WAN_FAST_STEPS);
-  const [cfg, setCfg] = useState<number>(1);
-  /** Smooth 24 / Fast+upscale: opcjonalny RIFE po stitch. */
+  /** Rozpisywanie promptu w ComfyUI (FLUX 3: Qwen 3.5 9B, LTX-2.5: Gemma 4 E2B). */
+  const [upsample, setUpsample] = useState(true);
+  /** Wan 2.2: opcjonalny RIFE 16→24 i upscale ×2 po sklejeniu. */
   const [postRife, setPostRife] = useState(false);
   const [postUpscale, setPostUpscale] = useState(false);
-  /** Max klatek/chunk Wan (4n+1). Fast default 81; Quality720 → 65; smoke 33. */
+  /** Max klatek/odcinek Wan (4n+1). 480p: 81, 720p: 65, test: 33. */
   const [wanChunkMax, setWanChunkMax] = useState<WanChunkLengthOption>(
     WAN_CHUNK_PREFERRED_FAST
   );
@@ -218,11 +197,9 @@ export function GenerateForm({
   const videoLimits =
     videoEngine === "wan"
       ? WAN_UI_LIMITS
-      : videoEngine === "ltx"
-        ? LTX_UI_LIMITS
-        : minimaxEngine
-          ? minimaxUiLimits(minimaxEngine.id)
-          : SVD_UI_LIMITS;
+      : minimaxEngine
+        ? minimaxUiLimits(minimaxEngine.id)
+        : LTX_UI_LIMITS;
   const [width, setWidth] = useState<number>(() => {
     if (kind !== "video") return getImageFormatPreset("square").width;
     const stored = readStoredOrientation();
@@ -230,7 +207,7 @@ export function GenerateForm({
       mode: stored.mode,
       lastExplicit: stored.lastExplicit,
     });
-    return wanSizeForOrientation(DEFAULT_WAN_QUALITY_PRESET, resolved).width;
+    return videoSizeForOrientation(DEFAULT_VIDEO_ENGINE === "wan" ? "wan" : "ltx", resolved).width;
   });
   const [height, setHeight] = useState<number>(() => {
     if (kind !== "video") return getImageFormatPreset("square").height;
@@ -239,17 +216,17 @@ export function GenerateForm({
       mode: stored.mode,
       lastExplicit: stored.lastExplicit,
     });
-    return wanSizeForOrientation(DEFAULT_WAN_QUALITY_PRESET, resolved).height;
+    return videoSizeForOrientation(DEFAULT_VIDEO_ENGINE === "wan" ? "wan" : "ltx", resolved).height;
   });
   /** Kwadrat przy 1024×1024. Edycja pól przełącza na Własny. */
   const [imageFormat, setImageFormat] = useState<ImageFormatSelection>("square");
   const [seed, setSeed] = useState(-1);
   const [batch, setBatch] = useState(1);
   const [durationSec, setDurationSec] = useState<number>(
-    kind === "video" ? WAN_UI_LIMITS.defaultDurationSec : 2
+    kind === "video" ? LTX_UI_LIMITS.defaultDurationSec : 5
   );
   const [fps, setFps] = useState<number>(
-    kind === "video" ? WAN_UI_LIMITS.defaultFps : 6
+    kind === "video" ? LTX_UI_LIMITS.defaultFps : 24
   );
   const [startImage, setStartImage] = useState("");
   const [startImageDataUrl, setStartImageDataUrl] = useState<string | null>(
@@ -265,7 +242,7 @@ export function GenerateForm({
   const [error, setError] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<ErrorDetail | null>(null);
   const [promptId, setPromptId] = useState<string | null>(null);
-  /** Serwerowa orkiestracja Wan/LTX chunków — poll /api/video/pipeline/[id]. */
+  /** Serwerowa orkiestracja odcinków Wan — poll /api/video/pipeline/[id]. */
   const [pipelineId, setPipelineId] = useState<string | null>(() => {
     if (kind !== "video" || typeof window === "undefined") return null;
     try {
@@ -329,36 +306,23 @@ export function GenerateForm({
   const wsOverlay = useComfyWsProgress(comfyUrl, promptId, wsEnabled);
   const displayProgress = mergeJobProgressWithWs(jobProgress, wsOverlay);
 
-  /** Fast / Smooth / Fast+upscale + lightx2v — UI+API: tylko 480p, CFG/steps lock. */
-  const wanFastLocked =
-    kind === "video" &&
-    videoEngine === "wan" &&
-    wantsWanDistill(qualityPreset);
-
-  const resolvedOrientation =
-    kind === "video" && videoEngine === "wan"
-      ? resolveVideoOrientation({
-          mode: orientationMode,
-          width: startImageDims?.width ?? width,
-          height: startImageDims?.height ?? height,
-          lastExplicit: orientationLast,
-        })
-      : "landscape";
-
-  const wanOrientedSize =
-    kind === "video" && videoEngine === "wan"
-      ? wanSizeForOrientation(qualityPreset, resolvedOrientation)
+  /** LTX-2.5 i Wan 2.2 mają stałe pary wymiarów pion / poziom. */
+  const localVideoEngine: "ltx" | "wan" | null =
+    kind === "video" && (videoEngine === "wan" || videoEngine === "ltx")
+      ? videoEngine
       : null;
 
-  const wanFastGeo = wanFastLocked
-    ? coerceWanFast480pGeometry({
-        qualityPreset,
-        wanDistillLora: true,
-        width: wanOrientedSize?.width ?? width,
-        height: wanOrientedSize?.height ?? height,
-        model,
-        orientation: orientationMode,
+  const resolvedOrientation = localVideoEngine
+    ? resolveVideoOrientation({
+        mode: orientationMode,
+        width: startImageDims?.width ?? width,
+        height: startImageDims?.height ?? height,
+        lastExplicit: orientationLast,
       })
+    : "landscape";
+
+  const orientedSize = localVideoEngine
+    ? videoSizeForOrientation(localVideoEngine, resolvedOrientation)
     : null;
 
   function persistOrientation(
@@ -383,14 +347,14 @@ export function GenerateForm({
       setOrientationLast(mode);
     }
     persistOrientation(mode, nextLast);
-    if (videoEngine !== "wan") return;
+    if (!localVideoEngine) return;
     const resolved = resolveVideoOrientation({
       mode,
       width: startImageDims?.width,
       height: startImageDims?.height,
       lastExplicit: nextLast,
     });
-    const size = wanSizeForOrientation(qualityPreset, resolved);
+    const size = videoSizeForOrientation(localVideoEngine, resolved);
     setWidth(size.width);
     setHeight(size.height);
   }
@@ -398,33 +362,23 @@ export function GenerateForm({
   const videoPlan =
     kind === "video"
       ? videoEngine === "wan"
-        ? planWanVideo(
-            wanFastGeo?.locked
-              ? {
-                  width: wanFastGeo.width,
-                  height: wanFastGeo.height,
-                  fps,
-                  durationSec,
-                  model: wanFastGeo.model,
-                  maxPerChunk: wanChunkMax,
-                }
-              : {
-                  width: wanOrientedSize?.width ?? width,
-                  height: wanOrientedSize?.height ?? height,
-                  fps,
-                  durationSec,
-                  model,
-                  maxPerChunk: wanChunkMax,
-                }
-          )
-        : videoEngine === "ltx"
-          ? planLtxVideo({ width, height, fps, durationSec })
-          : minimaxEngine
-            ? planMinimaxVideo({
-                videoEngine: minimaxEngine.id,
-                durationSec,
-              })
-            : planSvdVideo({ width, height, fps, durationSec })
+        ? planWanVideo({
+            width: orientedSize?.width ?? width,
+            height: orientedSize?.height ?? height,
+            fps,
+            durationSec,
+            maxPerChunk: wanChunkMax,
+          })
+        : minimaxEngine
+          ? planMinimaxVideo({
+              videoEngine: minimaxEngine.id,
+              durationSec,
+            })
+          : planLtxVideo({
+              width: orientedSize?.width ?? width,
+              height: orientedSize?.height ?? height,
+              durationSec,
+            })
       : null;
   const videoRisky = Boolean(videoPlan?.vramRisky);
   const durationInputMax = videoLimits.maxDurationSec;
@@ -434,24 +388,6 @@ export function GenerateForm({
     label: string;
   } | null>(null);
 
-  function pickWanModel(prefer720: boolean): string {
-    if (prefer720) {
-      return (
-        checkpoints.find((c) =>
-          c.toLowerCase().includes("wan2.1_i2v_720p")
-        ) ??
-        checkpoints.find((c) => c.toLowerCase().includes("720p") && c.toLowerCase().includes("wan")) ??
-        DEFAULT_WAN_UNET_720P
-      );
-    }
-    return (
-      checkpoints.find((c) => c.toLowerCase().includes("wan2.1_i2v_480p")) ??
-      checkpoints.find((c) => c.toLowerCase().includes("wan2.1_i2v")) ??
-      checkpoints.find((c) => c.toLowerCase().includes("wan")) ??
-      DEFAULT_WAN_UNET
-    );
-  }
-
   function applyImageFormat(id: ImageFormatSelection) {
     setImageFormat(id);
     if (id === "custom") return;
@@ -460,59 +396,30 @@ export function GenerateForm({
     setHeight(preset.height);
   }
 
-  function applyWanPreset(id: WanQualityPresetId) {
-    // smooth-24 → Fast UI + RIFE (legacy id poza siatką)
-    const uiId: WanQualityPresetId =
-      id === "smooth-24" ? DEFAULT_WAN_QUALITY_PRESET : id;
-    const preset = getWanQualityPreset(uiId);
-    const clicked = getWanQualityPreset(id);
-    if (!preset) return;
-    setQualityPreset(uiId);
-    setVideoEngine("wan");
-    const resolved = resolveVideoOrientation({
-      mode: orientationMode,
-      width: startImageDims?.width ?? preset.width,
-      height: startImageDims?.height ?? preset.height,
-      lastExplicit: orientationLast,
-    });
-    const size = wanSizeForOrientation(uiId, resolved);
-    setWidth(size.width);
-    setHeight(size.height);
-    setFps(preset.fps);
-    setSteps(preset.steps);
-    setCfg(preset.cfg);
-    setFaceRestore(preset.faceRestore);
-    setFaceRestoreFidelity(preset.faceRestoreFidelity);
-    setPostRife(Boolean(clicked?.postRife ?? preset.postRife));
-    setPostUpscale(Boolean(clicked?.postUpscale ?? preset.postUpscale));
-    setWanChunkMax(
-      uiId === "quality-720p"
-        ? WAN_CHUNK_QUALITY_720
-        : WAN_CHUNK_PREFERRED_FAST
-    );
-    setModel(
-      pickWanModel(size.width >= 1024 || size.height >= 1024 || uiId === "quality-720p")
-    );
-    if (!negativePrompt.trim()) {
-      setNegativePrompt(DEFAULT_WAN_NEGATIVE);
-    }
-  }
-
   function applyVideoEngine(next: VideoEngineId) {
     setVideoEngine(next);
+    if (next === "wan" || next === "ltx") {
+      const resolved = resolveVideoOrientation({
+        mode: orientationMode,
+        width: startImageDims?.width,
+        height: startImageDims?.height,
+        lastExplicit: orientationLast,
+      });
+      const size = videoSizeForOrientation(next, resolved);
+      setWidth(size.width);
+      setHeight(size.height);
+    }
     if (next === "wan") {
-      applyWanPreset(DEFAULT_WAN_QUALITY_PRESET);
+      setFps(WAN_UI_LIMITS.defaultFps);
+      setDurationSec(WAN_UI_LIMITS.defaultDurationSec);
+      setWanChunkMax(WAN_CHUNK_PREFERRED_FAST);
       setPostRife(false);
+      setPostUpscale(false);
     } else if (next === "ltx") {
-      setWidth(LTX_UI_LIMITS.defaultWidth);
-      setHeight(LTX_UI_LIMITS.defaultHeight);
-      setDurationSec(LTX_UI_LIMITS.defaultDurationSec);
+      setDurationSec(clampLtxDuration(durationSec));
       setFps(LTX_UI_LIMITS.defaultFps);
       setPostRife(false);
       setPostUpscale(false);
-      if (!model.toLowerCase().includes("ltx")) {
-        setModel(DEFAULT_LTX_CHECKPOINT);
-      }
     } else if (isMinimaxVideoEngine(next)) {
       const spec = getMinimaxEngine(next);
       setDurationSec(
@@ -526,21 +433,9 @@ export function GenerateForm({
       setFps(spec.defaultFps);
       setPostRife(false);
       setPostUpscale(false);
-      setFaceRestore(false);
       if (startFileRef.current) {
         void uploadStartFile(startFileRef.current, startImageDims, "local");
       }
-    } else {
-      setWidth(SVD_UI_LIMITS.defaultWidth);
-      setHeight(SVD_UI_LIMITS.defaultHeight);
-      setDurationSec(SVD_UI_LIMITS.defaultDurationSec);
-      setFps(SVD_UI_LIMITS.defaultFps);
-      setPostRife(false);
-      setPostUpscale(false);
-      const svd =
-        checkpoints.find((c) => c.toLowerCase().includes("svd")) ??
-        "svd_xt.safetensors";
-      setModel(svd);
     }
     if (!isMinimaxVideoEngine(next) && startFileRef.current && !startImageSource) {
       void uploadStartFile(startFileRef.current, startImageDims, "comfy");
@@ -607,9 +502,12 @@ export function GenerateForm({
             prompt,
             negativePrompt:
               kind === "video"
-                ? negativePrompt.trim() || DEFAULT_WAN_NEGATIVE
+                ? negativePrompt.trim() ||
+                  (videoEngine === "wan" ? DEFAULT_WAN_NEGATIVE : "")
                 : negativePrompt,
             kind,
+            engine: kind === "video" ? videoEngine : resolveImageEngine(model),
+            upsample,
           }),
         });
         const data = await res.json();
@@ -641,7 +539,7 @@ export function GenerateForm({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [prompt, negativePrompt, kind]);
+  }, [prompt, negativePrompt, kind, videoEngine, model, upsample]);
 
   useEffect(() => {
     // Pipeline ma własny poller — nie dubluj /api/jobs.
@@ -654,7 +552,7 @@ export function GenerateForm({
       if (cancelled) return;
       if (Date.now() - started > JOB_POLL_MAX_MS) {
         setError(
-          "Timeout odpytywania joba (Wan/LTX może trwać 15–20+ min/chunk). Odśwież i sprawdź galerię / Comfy."
+          "Timeout odpytywania zadania. Odśwież i sprawdź galerię / Comfy."
         );
         return;
       }
@@ -933,12 +831,11 @@ export function GenerateForm({
         type: "input",
       });
       // Orientacja: Auto z obrazu (po bake EXIF); Pion/Poziom wymuszone
-      if (dims && dims.width > 0 && dims.height > 0 && videoEngine === "wan") {
+      if (dims && dims.width > 0 && dims.height > 0 && localVideoEngine) {
         setStartImageDims(dims);
-        const sized = applyWanOrientationSize({
+        const sized = applyVideoOrientationSize({
+          engine: localVideoEngine,
           orientation: orientationMode,
-          qualityPreset,
-          wanDistillLora: wantsWanDistill(qualityPreset),
           width: dims.width,
           height: dims.height,
           lastExplicit: orientationLast,
@@ -1095,7 +992,7 @@ export function GenerateForm({
     setPromptId(null);
     setPipelineId(null);
     setChunkInfo(null);
-    setStartedAtMs(Date.now());
+    setStartedAtMs(currentTimeMs());
 
     if (
       kind === "video" &&
@@ -1174,65 +1071,26 @@ export function GenerateForm({
         }
 
 
-        const wanSized =
-          kind === "video" && videoEngine === "wan"
-            ? applyWanOrientationSize({
-                orientation: orientationMode,
-                qualityPreset,
-                wanDistillLora: wantsWanDistill(qualityPreset),
-                width: startImageDims?.width ?? width,
-                height: startImageDims?.height ?? height,
-                lastExplicit: orientationLast,
-              })
-            : null;
-        const wanGeo =
-          kind === "video" && videoEngine === "wan"
-            ? coerceWanFast480pGeometry({
-                qualityPreset,
-                wanDistillLora: wantsWanDistill(qualityPreset),
-                width: wanSized?.width ?? width,
-                height: wanSized?.height ?? height,
-                model,
-                orientation: orientationMode,
-              })
-            : null;
-        if (wanGeo?.warning) {
-          setPollWarning(wanGeo.warning);
-        }
-        const submitWidth = wanGeo?.locked
-          ? wanGeo.width
-          : (wanSized?.width ?? width);
-        const submitHeight = wanGeo?.locked
-          ? wanGeo.height
-          : (wanSized?.height ?? height);
-        const submitModel = wanGeo?.locked ? wanGeo.model : model;
+        const submitWidth = orientedSize?.width ?? width;
+        const submitHeight = orientedSize?.height ?? height;
 
         const baseBody: Record<string, unknown> = {
           kind,
           prompt,
           negativePrompt:
             kind === "video"
-              ? negativePrompt.trim() || DEFAULT_WAN_NEGATIVE
-              : negativePrompt,
-          model: submitModel,
+              ? negativePrompt.trim() ||
+                (videoEngine === "wan" ? DEFAULT_WAN_NEGATIVE : DEFAULT_LTX_NEGATIVE)
+              : imageSpec?.supportsNegative
+                ? negativePrompt
+                : "",
+          model,
           width: submitWidth,
           height: submitHeight,
           seed,
           batch: kind === "image" ? batch : 1,
-          ...(kind === "video" && videoEngine === "wan"
-            ? {
-                steps: wanFastLocked
-                  ? Math.min(
-                      WAN_DISTILL_STEPS_MAX,
-                      Math.max(WAN_DISTILL_STEPS_MIN, steps)
-                    )
-                  : steps,
-                cfg: wanFastLocked ? 1 : cfg,
-                qualityPreset,
-                wanDistillLora: wantsWanDistill(qualityPreset),
-                orientation: orientationMode,
-              }
-            : {}),
+          upsample,
+          ...(localVideoEngine ? { orientation: orientationMode } : {}),
         };
 
         const usePipeline =
@@ -1240,7 +1098,7 @@ export function GenerateForm({
           isChunkedVideoEngine(videoEngine) &&
           (Boolean(videoPlan?.chunkPlan?.chunked) || postRife || postUpscale);
 
-        // ——— Wan/LTX: serwerowy pipeline (chunki + opcjonalnie RIFE/upscale) ———
+        // ——— Wan: serwerowy pipeline (odcinki + opcjonalnie RIFE/upscale) ———
         if (usePipeline) {
           const plan = videoPlan!.chunkPlan!;
           setChunkInfo({
@@ -1259,7 +1117,7 @@ export function GenerateForm({
             stage: "queued",
             step: null,
             stepMax: null,
-            phase: `W kolejce — ${videoEngine === "ltx" ? "LTX" : "Wan"} chunk 1/${plan.chunkCount}`,
+            phase: `W kolejce — Wan 2.2 odcinek 1/${plan.chunkCount}`,
             queuePending: 0,
             queueRunning: false,
             currentNodeId: null,
@@ -1276,11 +1134,9 @@ export function GenerateForm({
           const body = {
             ...baseBody,
             durationSec,
-            fps: videoEngine === "wan" ? snapWanFps(fps) : fps,
+            fps: snapWanFps(fps),
             startImage: startImage.trim(),
             videoEngine,
-            faceRestore,
-            faceRestoreFidelity,
             postRife,
             postUpscale,
             ...(videoEngine === "wan" ? { maxPerChunk: wanChunkMax } : {}),
@@ -1321,27 +1177,15 @@ export function GenerateForm({
           return;
         }
 
-        // ——— Pojedynczy job (obraz / SVD / Wan|LTX ≤ SAFE) ———
+        // ——— Pojedyncze zadanie (obraz / LTX-2.5 / Wan w jednym odcinku) ———
         const body: Record<string, unknown> = { ...baseBody };
         if (kind === "video") {
-          body.durationSec = durationSec;
-          body.fps = videoEngine === "wan" ? snapWanFps(fps) : fps;
+          body.durationSec =
+            videoEngine === "ltx" ? clampLtxDuration(durationSec) : durationSec;
+          body.fps = videoEngine === "wan" ? snapWanFps(fps) : LTX_UI_LIMITS.defaultFps;
           body.startImage = startImage.trim();
           body.videoEngine = videoEngine;
-          body.faceRestore = faceRestore;
-          body.faceRestoreFidelity = faceRestoreFidelity;
-          body.postRife = postRife;
-          body.postUpscale = postUpscale;
-          if (videoEngine === "wan") {
-            body.steps = steps;
-            body.cfg = cfg;
-            body.qualityPreset = qualityPreset;
-            body.wanDistillLora = wantsWanDistill(qualityPreset);
-          }
-          if (
-            isChunkedVideoEngine(videoEngine) &&
-            videoPlan?.chunkPlan?.chunks[0]
-          ) {
+          if (videoPlan?.chunkPlan?.chunks[0]) {
             body.ltxChunkLength = videoPlan.chunkPlan.chunks[0].length;
             body.ltxSaveTail = false;
             body.ltxChunkIndex = 0;
@@ -1401,33 +1245,7 @@ export function GenerateForm({
     });
   }
 
-  const modelOptions: ImageModelOption[] =
-    kind === "image" && imageModels && imageModels.length > 0
-      ? imageModels
-      : (() => {
-          const values =
-            checkpoints.length > 0
-              ? Array.from(new Set([defaultModel, ...checkpoints]))
-              : [defaultModel];
-          // Upewnij się, że 480p/720p Wan są na liście nawet gdy Comfy offline
-          if (kind === "video" && videoEngine === "wan") {
-            for (const wanName of [DEFAULT_WAN_UNET, DEFAULT_WAN_UNET_720P]) {
-              if (!values.includes(wanName)) values.push(wanName);
-            }
-          }
-          return values.map((value) => ({
-            value,
-            label:
-              value === FLUX_MODEL_ID
-                ? "Flux.2 Dev (fp8)"
-                : value.toLowerCase().includes("wan2.1_i2v_720p")
-                  ? "Wan 2.1 I2V 720p FP8"
-                  : value.toLowerCase().includes("wan2.1_i2v_480p")
-                    ? "Wan 2.1 I2V 480p FP8"
-                    : value,
-            engine: isFluxModel(value) ? ("flux" as const) : ("sdxl" as const),
-          }));
-        })();
+  const modelOptions: ImageModelOption[] = imageModels ?? [];
 
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -1487,20 +1305,19 @@ export function GenerateForm({
               </div>
               {videoEngine === "wan" ? (
                 <p className="rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-2 text-[12px] leading-relaxed text-teal-100/85">
-                  <span className="font-medium text-teal-50">
-                    fotoreal / offload
-                  </span>
-                  {" — "}
-                  <strong className="font-medium text-teal-50">Fast 480p</strong>{" "}
-                  = Wan 2.1 + lightx2v distill LoRA (steps {WAN_DISTILL_STEPS_MIN}
-                  –{WAN_DISTILL_STEPS_MAX} · CFG=1 · euler · tylko 480p).{" "}
-                  <span className="text-amber-100/90">
-                    Wan 2.2 MoE + Sage Attention chwilowo niestabilne na RTX 5080
-                  </span>{" "}
-                  (CUDA no-kernel) — Fast bez Sage; MoE/Sage dopiero po fixie
-                  PyTorch/sm_120 (`WAN22_MOE_ENABLE` / `WAN_SAGE_ENABLE`). Quality
-                  720p = bez LoRA. 24 fps: preferuj Smooth 24 (RIFE); Native 24 =
-                  experimental.
+                  <strong className="font-medium text-teal-50">Wan 2.2 MoE</strong>{" "}
+                  = high noise + low noise z LoRA lightx2v (4 kroki, CFG 1,
+                  euler). Bez dźwięku. Odcinek 81 klatek @ 16 fps to około 2 minut
+                  na Legionie; dłuższe wideo idzie odcinkami i jest sklejane.
+                  Płynne 24 fps: RIFE po sklejeniu.
+                </p>
+              ) : videoEngine === "ltx" ? (
+                <p className="rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-2 text-[12px] leading-relaxed text-teal-100/85">
+                  <strong className="font-medium text-teal-50">LTX-2.5</strong>{" "}
+                  = obraz → wideo z dźwiękiem (mowa, efekty, muzyka z opisu), 24
+                  fps, {LTX_UI_LIMITS.minDurationSec}–{LTX_UI_LIMITS.maxDurationSec}{" "}
+                  s w jednym przejściu. Dwa etapy (pół rozdzielczości → upscale
+                  latentu ×2). 5 s w 1152×768 to około minuty.
                 </p>
               ) : minimaxEngine ? (
                 <p className="rounded-lg border border-teal-400/20 bg-teal-400/5 px-3 py-2 text-[12px] leading-relaxed text-teal-100/85">
@@ -1530,7 +1347,7 @@ export function GenerateForm({
               ) : null}
             </fieldset>
 
-            {videoEngine === "wan" ? (
+            {localVideoEngine ? (
               <fieldset className="space-y-2">
                 <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
                   Orientacja
@@ -1563,8 +1380,8 @@ export function GenerateForm({
                   Aktualnie:{" "}
                   <span className="text-stone-400">
                     {resolvedOrientation === "portrait" ? "Pion" : "Poziom"}{" "}
-                    {wanOrientedSize
-                      ? `${wanOrientedSize.width}×${wanOrientedSize.height}`
+                    {orientedSize
+                      ? `${orientedSize.width}×${orientedSize.height}`
                       : ""}
                   </span>
                   {orientationMode === "auto"
@@ -1574,113 +1391,45 @@ export function GenerateForm({
                         ? " · ostatni wybór (brak obrazu)"
                         : " · domyślnie poziom"
                     : null}
-                  . Fast: 832×480 / 480×832 · Quality 720p: 1280×720 / 720×1280.
+                  . LTX-2.5: 1152×768 / 768×1152 · Wan 2.2: 832×480 / 480×832.
                 </p>
               </fieldset>
             ) : null}
 
+            {videoEngine === "ltx" ? (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={upsample}
+                  onChange={(e) => setUpsample(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block text-sm text-stone-200">
+                    Rozpisz prompt (Gemma 4)
+                  </span>
+                  <span className="block text-[11px] text-stone-500">
+                    Model językowy w ComfyUI dopisuje ruch, kamerę i dźwięk na
+                    podstawie obrazu startowego. Wyłącz, gdy prompt ma iść
+                    dosłownie.
+                  </span>
+                </span>
+              </label>
+            ) : null}
+
             {videoEngine === "wan" ? (
-              <fieldset className="space-y-2">
-                <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
-                  Preset jakości
-                </legend>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {WAN_QUALITY_PRESETS_UI.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => applyWanPreset(p.id)}
-                      className={[
-                        "rounded-lg border px-3 py-2 text-left text-sm transition",
-                        qualityPreset === p.id
-                          ? p.experimental
-                            ? "border-orange-400/45 bg-orange-400/10 text-orange-50"
-                            : "border-amber-400/45 bg-amber-400/10 text-amber-50"
-                          : "border-studio-border bg-studio-surface text-stone-300 hover:border-studio-border-strong",
-                      ].join(" ")}
-                    >
-                      <span className="block font-medium">
-                        {p.label}
-                        {p.experimental ? (
-                          <span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-orange-300/90">
-                            experimental
-                          </span>
-                        ) : null}
-                        {p.useDistillLora ? (
-                          <span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-teal-300/80">
-                            distill LoRA
-                          </span>
-                        ) : (
-                          <span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-stone-500">
-                            bez LoRA
-                          </span>
-                        )}
-                      </span>
-                      <span className="mt-0.5 block text-[11px] text-stone-500">
-                        {p.blurb}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+              <>
                 <p className="text-[11px] text-stone-500">
                   Prompt guard:{" "}
                   <span className="text-stone-400">{VIDEO_CAMERA_GUARD}</span>
                   . Negatyw domyślny: morphing hands / zoom-in / camera shake.
                 </p>
-              </fieldset>
-            ) : null}
-
-            {!minimaxEngine ? (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5">
-              <input
-                type="checkbox"
-                checked={faceRestore}
-                onChange={(e) => setFaceRestore(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block text-sm text-stone-200">
-                  Face restore (CodeFormer)
-                  {faceRestore && faceRestoreFidelity < 0.45 ? (
-                    <span className="ml-1 text-amber-200/80">· mocniejszy</span>
-                  ) : null}
-                </span>
-                <span className="block text-[11px] text-stone-500">
-                  Per chunk. Wymaga facerestore_cf + codeformer.pth na Legionie.
-                  Quality preset ustawia silniejszy restore.
-                </span>
-              </span>
-            </label>
-            ) : null}
-
-            {videoEngine === "wan" ? (
-              <>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <label className="flex flex-1 cursor-pointer items-start gap-2.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5">
                     <input
                       type="checkbox"
                       checked={postRife}
-                      onChange={(e) => {
-                        const on = e.target.checked;
-                        setPostRife(on);
-                        if (
-                          on &&
-                          (qualityPreset === "quality-720p" ||
-                            qualityPreset === "quality-24-native")
-                        ) {
-                          applyWanPreset("fast-upscale");
-                          return;
-                        }
-                        if (on && postUpscale) {
-                          setQualityPreset("fast-upscale");
-                        } else if (
-                          !on &&
-                          qualityPreset === "fast-upscale" &&
-                          !postUpscale
-                        ) {
-                          setQualityPreset(DEFAULT_WAN_QUALITY_PRESET);
-                        }
-                      }}
+                      onChange={(e) => setPostRife(e.target.checked)}
                       className="mt-0.5"
                     />
                     <span>
@@ -1688,8 +1437,7 @@ export function GenerateForm({
                         Smooth 24 (RIFE)
                       </span>
                       <span className="block text-[11px] text-stone-500">
-                        Gen @16 → RIFE 24 po stitch. Część presetu Fast +
-                        upscale/smooth.
+                        Generacja @16 fps → RIFE 24 fps po sklejeniu.
                       </span>
                     </span>
                   </label>
@@ -1697,27 +1445,7 @@ export function GenerateForm({
                     <input
                       type="checkbox"
                       checked={postUpscale}
-                      onChange={(e) => {
-                        const on = e.target.checked;
-                        setPostUpscale(on);
-                        if (
-                          on &&
-                          (qualityPreset === "quality-720p" ||
-                            qualityPreset === "quality-24-native")
-                        ) {
-                          applyWanPreset("fast-upscale");
-                          return;
-                        }
-                        if (on && postRife) {
-                          setQualityPreset("fast-upscale");
-                        } else if (
-                          !on &&
-                          qualityPreset === "fast-upscale" &&
-                          !postRife
-                        ) {
-                          setQualityPreset(DEFAULT_WAN_QUALITY_PRESET);
-                        }
-                      }}
+                      onChange={(e) => setPostUpscale(e.target.checked)}
                       className="mt-0.5"
                     />
                     <span>
@@ -1725,14 +1453,14 @@ export function GenerateForm({
                         Post upscale 2× (RealESRGAN)
                       </span>
                       <span className="block text-[11px] text-stone-500">
-                        Preferuj vs native Quality 720p (wolne ~40+ min/chunk).
+                        Szybciej i stabilniej niż generowanie od razu w 720p.
                       </span>
                     </span>
                   </label>
                 </div>
                 <label className="block space-y-1.5">
                   <span className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
-                    Chunk length (klatek / odcinek)
+                    Długość odcinka (klatek)
                   </span>
                   <select
                     value={wanChunkMax}
@@ -1745,18 +1473,18 @@ export function GenerateForm({
                       <option key={n} value={n}>
                         {n}
                         {n === WAN_CHUNK_PREFERRED_FAST
-                          ? " — zalecane Fast 480p (mniej reloadów)"
+                          ? " — zalecane 480p (5 s @ 16 fps)"
                           : n === WAN_CHUNK_QUALITY_720
-                            ? " — SAFE Quality 720p"
+                            ? " — bezpieczne 720p"
                             : n === WAN_CHUNK_SMOKE
-                              ? " — smoke / krótki test"
-                              : " — mid (gdy 81 za ciężkie z LoRA+Sage)"}
+                              ? " — krótki test"
+                              : " — pośrednie"}
                       </option>
                     ))}
                   </select>
                   <span className="block text-[11px] text-stone-500">
-                    Krótki klip (2s @16fps) i tak ≈33 — short smoke bez zmian.
-                    Dłuższe wideo: 81 = mniej chunków / mniej driftu @480p.
+                    Dłuższe wideo: 81 = mniej odcinków i mniej dryfu kolorów
+                    między nimi.
                   </span>
                 </label>
               </>
@@ -1818,7 +1546,7 @@ export function GenerateForm({
                   />
                 ) : (
                   <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg border border-studio-border bg-studio-inset text-xs text-stone-500">
-                    SVD
+                    Start
                   </div>
                 )}
                 <div className="min-w-0 space-y-1">
@@ -1914,7 +1642,7 @@ export function GenerateForm({
             className="w-full resize-y rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5 text-sm text-stone-100 outline-none ring-teal-400/0 transition focus:border-teal-400/40 focus:ring-2 focus:ring-teal-400/20"
             placeholder={
               kind === "video"
-                ? "Opis ruchu / klimatu po polsku (SVD: głównie obraz startowy; prompt i tak idzie przez boost EN)…"
+                ? "Opis ruchu, kamery i dźwięku po polsku (tłumaczymy na EN)…"
                 : "Opisz obraz po polsku…"
             }
           />
@@ -1952,7 +1680,27 @@ export function GenerateForm({
           ) : null}
         </div>
 
-        {(kind === "image" && !fluxSelected) ||
+        {kind === "image" && imageSpec?.supportsUpsample ? (
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={upsample}
+              onChange={(e) => setUpsample(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="block text-sm text-stone-200">
+                Rozpisz prompt (Qwen 3.5 9B)
+              </span>
+              <span className="block text-[11px] text-stone-500">
+                Upsampler FLUX 3 zamienia krótki opis na szczegółowy (+2–3 s).
+                Wyłącz, gdy prompt ma iść dosłownie.
+              </span>
+            </span>
+          </label>
+        ) : null}
+
+        {(kind === "image" && imageSpec?.supportsNegative) ||
         (kind === "video" && !minimaxEngine) ? (
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
@@ -1964,22 +1712,25 @@ export function GenerateForm({
               rows={kind === "video" ? 3 : 2}
               placeholder={
                 kind === "video"
-                  ? DEFAULT_WAN_NEGATIVE
-                  : DEFAULT_SDXL_NEGATIVE
+                  ? videoEngine === "wan"
+                    ? DEFAULT_WAN_NEGATIVE
+                    : DEFAULT_LTX_NEGATIVE
+                  : DEFAULT_MOSS_NEGATIVE
               }
               className="w-full resize-y rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-teal-400/40 focus:ring-2 focus:ring-teal-400/20"
             />
             {kind === "video" ? (
               <p className="mt-1 text-[11px] text-stone-500">
-                Puste = domyślny Wan (hands / zoom / shake). Serwer i tak dociąga
-                brakujące tokeny.
+                {videoEngine === "wan"
+                  ? "Puste = domyślny negatyw Wan (ręce / zoom / drgania kamery)."
+                  : "Puste = domyślny negatyw LTX-2.5 (gra wideo, kreskówka, brzydota)."}
               </p>
             ) : null}
           </div>
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {minimaxEngine ? (
+          {kind === "video" && !minimaxEngine ? null : minimaxEngine ? (
             <Field label="Model">
               <p className="rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm text-stone-200">
                 {minimaxEngine.model} · {minimaxEngine.resolution} ·{" "}
@@ -1991,15 +1742,7 @@ export function GenerateForm({
             <select
               value={model}
               onChange={(e) => {
-                const next = e.target.value;
-                setModel(next);
-                if (kind === "image") {
-                  if (isFluxModel(next)) {
-                    setNegativePrompt("");
-                  } else if (!negativePrompt.trim()) {
-                    setNegativePrompt(DEFAULT_SDXL_NEGATIVE);
-                  }
-                }
+                setModel(e.target.value);
               }}
               className="w-full rounded-lg border border-studio-border bg-studio-input px-3 py-2 text-sm"
             >
@@ -2009,6 +1752,11 @@ export function GenerateForm({
                 </option>
               ))}
             </select>
+            {imageSpec ? (
+              <span className="mt-1 block text-[11px] text-stone-500">
+                {imageSpec.blurb}
+              </span>
+            ) : null}
           </Field>
           )}
           {minimaxEngine ? null : (
@@ -2059,9 +1807,7 @@ export function GenerateForm({
           {minimaxEngine ? null : (
           <>
           <Field
-            label={
-              wanFastLocked ? "Szerokość (Fast = 480p)" : "Szerokość"
-            }
+            label={orientedSize ? "Szerokość (z orientacji)" : "Szerokość"}
           >
             <input
               type="number"
@@ -2069,19 +1815,13 @@ export function GenerateForm({
               max={kind === "video" ? videoLimits.maxWidth : IMAGE_DIMENSION_MAX}
               step={
                 kind === "video"
-                  ? videoEngine === "ltx"
-                    ? 32
-                    : videoEngine === "wan"
-                      ? 16
-                      : 64
+                  ? videoEngine === "wan"
+                    ? 16
+                    : 64
                   : IMAGE_DIMENSION_STEP
               }
-              value={
-                wanFastGeo?.locked
-                  ? wanFastGeo.width
-                  : (wanOrientedSize?.width ?? width)
-              }
-              disabled={wanFastLocked || Boolean(wanOrientedSize)}
+              value={orientedSize?.width ?? width}
+              disabled={Boolean(orientedSize)}
               onChange={(e) => {
                 setWidth(Number(e.target.value));
                 if (kind === "image") setImageFormat("custom");
@@ -2090,9 +1830,7 @@ export function GenerateForm({
             />
           </Field>
           <Field
-            label={
-              wanFastLocked ? "Wysokość (Fast = 480p)" : "Wysokość"
-            }
+            label={orientedSize ? "Wysokość (z orientacji)" : "Wysokość"}
           >
             <input
               type="number"
@@ -2100,19 +1838,13 @@ export function GenerateForm({
               max={kind === "video" ? videoLimits.maxHeight : IMAGE_DIMENSION_MAX}
               step={
                 kind === "video"
-                  ? videoEngine === "ltx"
-                    ? 32
-                    : videoEngine === "wan"
-                      ? 16
-                      : 64
+                  ? videoEngine === "wan"
+                    ? 16
+                    : 64
                   : IMAGE_DIMENSION_STEP
               }
-              value={
-                wanFastGeo?.locked
-                  ? wanFastGeo.height
-                  : (wanOrientedSize?.height ?? height)
-              }
-              disabled={wanFastLocked || Boolean(wanOrientedSize)}
+              value={orientedSize?.height ?? height}
+              disabled={Boolean(orientedSize)}
               onChange={(e) => {
                 setHeight(Number(e.target.value));
                 if (kind === "image") setImageFormat("custom");
@@ -2139,7 +1871,9 @@ export function GenerateForm({
                 label={
                   minimaxEngine
                     ? `Czas (s, ${minimaxEngine.minDurationSec}–${minimaxEngine.maxDurationSec})`
-                    : `Czas zadany (s, max ${durationInputMax} @ ${fps} FPS)`
+                    : videoEngine === "ltx"
+                      ? `Czas (s, ${LTX_UI_LIMITS.minDurationSec}–${LTX_UI_LIMITS.maxDurationSec}, 24 fps)`
+                      : `Czas zadany (s, max ${durationInputMax} @ ${fps} FPS)`
                 }
               >
                 <input
@@ -2150,14 +1884,16 @@ export function GenerateForm({
                       : 1
                   }
                   max={durationInputMax}
-                  step={minimaxEngine ? 1 : 0.5}
+                  step={minimaxEngine || videoEngine === "ltx" ? 1 : 0.5}
                   value={durationSec}
                   onChange={(e) => {
                     const next = Number(e.target.value);
                     setDurationSec(
                       minimaxEngine
                         ? clampMinimaxDuration(minimaxEngine.id, next)
-                        : Math.min(next, durationInputMax)
+                        : videoEngine === "ltx"
+                          ? clampLtxDuration(next)
+                          : Math.min(next, durationInputMax)
                     );
                   }}
                   className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm"
@@ -2182,52 +1918,11 @@ export function GenerateForm({
                       <option key={f} value={f}>
                         {f} fps
                         {f === 24
-                          ? " · native experimental (~3 chunki @10s; preferuj Smooth 24)"
-                          : " · Fast / Smooth"}
+                          ? " · więcej odcinków; płynniej daje RIFE"
+                          : " · natywne Wan"}
                       </option>
                     ))}
                   </select>
-                </Field>
-              ) : minimaxEngine ? null : (
-                <Field label={`FPS (max ${videoLimits.maxFps})`}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={videoLimits.maxFps}
-                    value={fps}
-                    onChange={(e) => setFps(Number(e.target.value))}
-                    className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm"
-                  />
-                </Field>
-              )}
-              {videoEngine === "wan" ? (
-                <Field
-                  label={
-                    wanFastLocked
-                      ? `Steps (LoRA ${WAN_DISTILL_STEPS_MIN}–${WAN_DISTILL_STEPS_MAX})`
-                      : "Steps"
-                  }
-                >
-                  <input
-                    type="number"
-                    min={wanFastLocked ? WAN_DISTILL_STEPS_MIN : 4}
-                    max={wanFastLocked ? WAN_DISTILL_STEPS_MAX : 40}
-                    value={steps}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (wanFastLocked) {
-                        setSteps(
-                          Math.min(
-                            WAN_DISTILL_STEPS_MAX,
-                            Math.max(WAN_DISTILL_STEPS_MIN, n)
-                          )
-                        );
-                      } else {
-                        setSteps(n);
-                      }
-                    }}
-                    className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm"
-                  />
                 </Field>
               ) : null}
             </>
@@ -2264,18 +1959,18 @@ export function GenerateForm({
               videoPlan.chunkPlan?.chunked ? (
                 <span className="text-teal-100/80">
                   {" "}
-                  · {videoPlan.chunkPlan.chunkCount} chunków (overlap{" "}
-                  {videoPlan.chunkPlan.overlap} + stitch)
+                  · {videoPlan.chunkPlan.chunkCount} odcinków (overlap{" "}
+                  {videoPlan.chunkPlan.overlap} + sklejanie)
                 </span>
               ) : videoEngine === "wan" ? (
                 <span className="text-stone-500">
                   {" "}
-                  · 1 chunk · Wan length 4n+1 (≤{WAN_UI_LIMITS.maxLength})
+                  · 1 odcinek · Wan 4n+1 (≤{WAN_UI_LIMITS.maxLength})
                 </span>
               ) : videoEngine === "ltx" ? (
                 <span className="text-stone-500">
                   {" "}
-                  · 1 chunk · LTX length 8n+1 (≤{LTX_UI_LIMITS.maxLength})
+                  · jedno przejście · z dźwiękiem
                 </span>
               ) : null}
             </p>
@@ -2288,11 +1983,7 @@ export function GenerateForm({
                   : videoPlan.maxDurationAtFps}
                 s
                 {isChunkedVideoEngine(videoEngine)
-                  ? ` (chunki ≤${
-                      videoEngine === "wan"
-                        ? WAN_UI_LIMITS.maxLength
-                        : LTX_UI_LIMITS.maxLength
-                    } klatek)`
+                  ? ` (odcinki ≤${WAN_UI_LIMITS.maxLength} klatek)`
                   : ` przy ${videoPlan.fps} FPS`}{" "}
                 — wysyłamy {videoPlan.frames} klatek /{" "}
                 {videoPlan.effectiveDurationSec}s
@@ -2317,21 +2008,15 @@ export function GenerateForm({
                 <>
                   Start frame w Comfy <code className="text-stone-400">input</code>{" "}
                   — upload / „Z galerii”.{" "}
-                  {videoEngine === "wan"
-                    ? WAN_UI_LIMITS.note
-                    : videoEngine === "ltx"
-                      ? LTX_UI_LIMITS.note
-                      : SVD_UI_LIMITS.note}
+                  {videoEngine === "wan" ? WAN_UI_LIMITS.note : LTX_UI_LIMITS.note}
                 </>
               )}
             </p>
             {videoRisky ? (
               <p className="text-amber-200/85">
                 {videoEngine === "wan"
-                  ? `Uwaga VRAM (~16 GB): Quality 720p jest wolne — preferuj Fast 480p + RealESRGAN×2 + RIFE. Chunk max ${wanChunkMax} (Fast SAFE ${WAN_UI_LIMITS.maxLength}; 720p comfort ${WAN_UI_LIMITS.comfortLength720}).`
-                  : videoEngine === "ltx"
-                    ? `Uwaga VRAM (~16 GB): chunk >~${LTX_UI_LIMITS.comfortLength} klatek — Legion SAFE to ${LTX_UI_LIMITS.maxLength} @ 768×512; dłuższe wideo idzie chunkami.`
-                    : `Uwaga VRAM (~16 GB): SVD powyżej ~${SVD_UI_LIMITS.comfortFrames} klatek często OOM.`}
+                  ? `Uwaga VRAM (~16 GB): 720p jest wolne — lepiej 480p + RealESRGAN×2 + RIFE. Odcinek max ${wanChunkMax} (480p ${WAN_UI_LIMITS.maxLength}; 720p ${WAN_UI_LIMITS.comfortLength720}).`
+                  : `Uwaga VRAM (~16 GB): ponad ${LTX_UI_LIMITS.comfortDurationSec} s w rozdzielczości wyższej niż 1152×768 może zabraknąć pamięci.`}
               </p>
             ) : null}
             {videoEngine === "wan" && (postRife || postUpscale) ? (
@@ -2341,22 +2026,12 @@ export function GenerateForm({
                 {postRife && postUpscale ? " + " : null}
                 {postUpscale ? "RealESRGAN×2" : null}
                 {" "}
-                po stitch (graceful gdy brak node’ów). Zalecane vs native Quality
-                720p.
+                po sklejeniu (pomijane, gdy brak węzłów w ComfyUI).
               </p>
             ) : null}
-            {videoEngine === "wan" ? (
-              <p className="text-amber-200/70">{FLUX_WAN_RAM_THRASH_TIP}</p>
+            {localVideoEngine ? (
+              <p className="text-amber-200/70">{IMAGE_VIDEO_RAM_TIP}</p>
             ) : null}
-          </div>
-        ) : null}
-
-        {kind === "image" && fluxSelected ? (
-          <div className="space-y-1 text-sm">
-            {imageLimitsNote ? (
-              <p className="text-amber-200/70">{imageLimitsNote}</p>
-            ) : null}
-            <p className="text-amber-200/70">{FLUX_WAN_RAM_THRASH_TIP}</p>
           </div>
         ) : null}
 
