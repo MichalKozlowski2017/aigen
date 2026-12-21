@@ -1,5 +1,5 @@
 import { FreeModelsButton } from "@/components/studio/free-models-button";
-import { getStudioPublicConfigAsync } from "@/lib/studio/config";
+import { getStudioPublicConfigAsync, maskComfyUrl } from "@/lib/studio/config";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ export default async function StudioSettingsPage() {
   const rows: { label: string; value: string }[] = [
     {
       label: "COMFYUI_URL",
-      value: `${config.comfyUrl} (${config.comfyRemote ? "zdalny" : "lokalny"})`,
+      value: `${maskComfyUrl(config.comfyUrl)} (${config.comfyRemote ? "zdalny" : "lokalny"})`,
     },
     {
       label: "COMFYUI_MODELS_DIR",
@@ -47,7 +47,6 @@ export default async function StudioSettingsPage() {
       label: "Domyślny model obrazu",
       value: config.defaultImageModel,
     },
-    { label: "Checkpoint SDXL (opcja)", value: config.defaultCheckpoint },
   ];
 
   return (
@@ -71,11 +70,9 @@ export default async function StudioSettingsPage() {
         </p>
         {config.comfyRemote ? (
           <p className="max-w-2xl text-sm text-stone-500">
-            Bez domeny: auto-publish z Legionu —{" "}
-            <code className="text-stone-400">scripts/legion/publish-comfy-url.ps1</code>{" "}
-            → <code className="text-stone-400">POST /api/settings/comfy-url</code>{" "}
-            (sekret <code className="text-stone-400">COMFY_URL_UPDATE_SECRET</code>
-            ). Po restarcie Quick Tunnel URL aktualizuje się bez ręcznych Settings.
+            Legion jest pod stałym adresem Tailscale Funnel (ze ścieżką-sekretem,
+            dlatego pokazujemy ją zamaskowaną). Zmiana adresu to zmiana{" "}
+            <code className="text-stone-400">COMFYUI_URL</code> w Vercel i redeploy.
           </p>
         ) : null}
       </header>

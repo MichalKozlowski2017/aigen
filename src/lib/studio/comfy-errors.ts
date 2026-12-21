@@ -1,8 +1,8 @@
 /**
  * Czytelne komunikaty PL dla typowych błędów ComfyUI / custom nodes.
  *
- * Ważne: Wan I2V ma zarówno CLIPLoader jak i CLIPVisionLoader — samo „CLIP”
- * w node_errors NIE oznacza błędu SVD / ImageOnlyCheckpointLoader.
+ * Samo „CLIP” w node_errors nie oznacza niezgodności typów — prawie każdy
+ * workflow (FLUX 3, MOSS, LTX-2.5, Wan 2.2) ma CLIPLoader.
  */
 
 export type FriendlyComfyError = {
@@ -18,7 +18,7 @@ export type FriendlyComfyError = {
 };
 
 export type FriendlyComfyErrorContext = {
-  /** Silnik Studio (gdy znany) — nie zgaduj SVD przy Wan/LTX. */
+  /** Silnik Studio (gdy znany). */
   engine?: string;
 };
 
@@ -72,19 +72,9 @@ function looksLikeVhsMissing(blob: string): boolean {
   );
 }
 
-function looksLikeFaceRestoreMissing(blob: string): boolean {
-  return (
-    /FaceRestoreCFWithModel|FaceRestoreModelLoader|facerestore_cf/i.test(
-      blob
-    ) &&
-    (/missing_node_type|not found|No module/i.test(blob) ||
-      /Custom validation failed|Value not in list/i.test(blob))
-  );
-}
-
 function looksLikeLtxMissing(blob: string): boolean {
   return (
-    /LTXVImgToVideo|LTXVConditioning|LTXVScheduler/i.test(blob) &&
+    /LTXV[A-Za-z]+|TextGenerateLTX2Prompt|ComfyMathExpression|ComfySwitchNode/i.test(blob) &&
     /missing_node_type|not found/i.test(blob)
   );
 }
@@ -103,7 +93,7 @@ function looksLikeUpscaleMissing(blob: string): boolean {
   );
 }
 
-/** Legion / PyTorch bez kerneli dla GPU (np. sm_120) — częste na Wan 2.2 MoE. */
+/** Legion / PyTorch bez kerneli dla GPU (np. sm_120). */
 function looksLikeCudaNoKernelImage(blob: string): boolean {
   return (
     /cudaErrorNoKernelImageForDevice|no kernel image is available for execution on the device/i.test(
@@ -164,24 +154,9 @@ function attachNodeDump(
   };
 }
 
-/** True gdy dump wygląda na SVD (nie Wan CLIPLoader + CLIPVisionLoader). */
-function looksLikeSvdLoaderContext(blob: string, ctx?: FriendlyComfyErrorContext): boolean {
-  if (ctx?.engine === "svd") return true;
-  if (ctx?.engine === "wan" || ctx?.engine === "ltx" || ctx?.engine === "flux") {
-    return false;
-  }
-  return (
-    /SVD_img2vid|ImageOnlyCheckpointLoader|svd_xt/i.test(blob) ||
-    (/CheckpointLoaderSimple/i.test(blob) &&
-      /CLIP_VISION/i.test(blob) &&
-      !/CLIPVisionLoader|WanImageToVideo|UNETLoader/i.test(blob))
-  );
-}
-
 /**
  * Prawdziwy return_type_mismatch CLIP ↔ CLIP_VISION.
- * Nie triggeruj na samym class_type „CLIPLoader” / „CLIPVisionLoader” (Wan ma oba).
- * CLIP_VISION_OUTPUT (Wan) ≠ para CLIP/CLIP_VISION (SVD).
+ * Nie triggeruj na samym class_type „CLIPLoader”.
  */
 function looksLikeClipVisionTypeMismatch(blob: string): boolean {
   // Isoluj typowe frazy Comfy: "CLIP, CLIP_VISION" / "CLIP != CLIP_VISION" / received_type(CLIP)
@@ -190,7 +165,7 @@ function looksLikeClipVisionTypeMismatch(blob: string): boolean {
       blob
     );
   if (!pair) return false;
-  // Samo CLIP_VISION_OUTPUT bez pary CLIP↔CLIP_VISION — nie SVD
+  // Samo CLIP_VISION_OUTPUT bez pary CLIP↔CLIP_VISION — to nie mismatch
   if (/CLIP_VISION_OUTPUT/i.test(blob) && !/\bCLIP\s*,\s*CLIP_VISION\b|\bCLIP\s*!=\s*CLIP_VISION\b/i.test(blob)) {
     return false;
   }
@@ -199,27 +174,15 @@ function looksLikeClipVisionTypeMismatch(blob: string): boolean {
 
 function clipVisionMismatchFriendly(
   blob: string,
-  dump: string,
-  ctx?: FriendlyComfyErrorContext
+  dump: string
 ): FriendlyComfyError {
-  if (looksLikeSvdLoaderContext(blob, ctx)) {
-    return {
-      code: "svd_loader_mismatch",
-      message:
-        "SVD wymaga ImageOnlyCheckpointLoader (CLIP_VISION) — CheckpointLoaderSimple daje CLIP i pada walidacja.",
-      hint:
-        dump ||
-        "Panel wymusza ImageOnlyCheckpointLoader w buildSvdVideoWorkflow.",
-      details: dump || undefined,
-    };
-  }
   return {
     code: "type_mismatch",
     message: "Niezgodność typów CLIP / CLIP_VISION w workflow Comfy.",
     hint:
       dump ||
       extractDetailSnippet(blob) ||
-      "To nie jest automatycznie błąd SVD — sprawdź node_errors poniżej (Wan używa CLIPLoader + CLIPVisionLoader).",
+      "Sprawdź node_errors poniżej.",
     details: dump || undefined,
   };
 }
@@ -248,22 +211,11 @@ export function friendlyComfyError(
     });
   }
 
-  if (looksLikeFaceRestoreMissing(blob)) {
-    return wrap({
-      code: "missing_facerestore",
-      message:
-        "Brak face restore (facerestore_cf / CodeFormer) na ComfyUI.",
-      hint: "Zainstaluj custom node facerestore_cf + models/facerestore_models/codeformer.pth, albo wyłącz toggle Face restore.",
-      linkHref: "https://github.com/mav-rik/facerestore_cf",
-      linkLabel: "facerestore_cf (GitHub)",
-    });
-  }
-
   if (looksLikeLtxMissing(blob)) {
     return wrap({
       code: "missing_ltx_nodes",
-      message: "Brak node’ów LTXV w ComfyUI (zaktualizuj Comfy do wersji z LTXV).",
-      hint: "LTXVImgToVideo / LTXVScheduler są wbudowane w nowsze ComfyUI. Zaktualizuj Comfy albo wybierz silnik SVD (draft).",
+      message: "Brak node’ów LTX-2.5 w ComfyUI (potrzebna wersja 0.49 lub nowsza).",
+      hint: "Węzły LTXV, TextGenerateLTX2Prompt i ComfyMathExpression są wbudowane w nowe ComfyUI. Zaktualizuj ComfyUI na Legionie albo wybierz Wan 2.2.",
     });
   }
 
@@ -292,7 +244,7 @@ export function friendlyComfyError(
       message:
         "CUDA: brak kernela dla tej karty (no kernel image / cudaErrorNoKernelImageForDevice) — PyTorch na Legionie nie obsługuje architektury GPU.",
       hint:
-        "Wan 2.2 MoE pada na KSamplerAdvanced (low). Zaktualizuj PyTorch/Comfy pod GPU (np. sm_120), albo tymczasowo Fast = Wan 2.1. To nie jest błąd ImageOnlyCheckpointLoader/SVD." +
+        "Zaktualizuj PyTorch na Legionie do wersji z kernelami dla tej karty (RTX 5080 = sm_120, np. cu130)." +
         dumpHint,
       details: dump || undefined,
     });
@@ -312,9 +264,9 @@ export function friendlyComfyError(
     });
   }
 
-  // CLIP ↔ CLIP_VISION: tylko przy prawdziwym type mismatch — i SVD hint tylko gdy kontekst SVD.
+  // CLIP ↔ CLIP_VISION: tylko przy prawdziwym type mismatch.
   if (looksLikeClipVisionTypeMismatch(blob)) {
-    return wrap(clipVisionMismatchFriendly(blob, dump, ctx));
+    return wrap(clipVisionMismatchFriendly(blob, dump));
   }
 
   if (/return type mismatch|received_type.*mismatch/i.test(blob)) {
@@ -352,7 +304,7 @@ export function friendlyComfyError(
     });
   }
 
-  const validation = explainPromptValidationFailure(raw, blob, ctx);
+  const validation = explainPromptValidationFailure(raw, blob);
   if (validation) return wrap(validation);
 
   if (typeof raw === "string" && raw.trim() && !raw.trim().startsWith("{")) {
@@ -361,7 +313,7 @@ export function friendlyComfyError(
 
   if (rec && typeof rec.message === "string" && rec.message.trim()) {
     if (/failed validation/i.test(rec.message)) {
-      const nested = explainPromptValidationFailure(raw, blob, ctx);
+      const nested = explainPromptValidationFailure(raw, blob);
       if (nested) return wrap(nested);
       return wrap({
         code: "prompt_validation",
@@ -412,8 +364,7 @@ function extractDetailSnippet(blob: string): string | undefined {
 
 function explainPromptValidationFailure(
   raw: unknown,
-  blob: string,
-  ctx?: FriendlyComfyErrorContext
+  blob: string
 ): FriendlyComfyError | null {
   const isValidation =
     /prompt outputs failed validation/i.test(blob) ||
@@ -440,9 +391,9 @@ function explainPromptValidationFailure(
     };
   }
 
-  // NIE mapuj samego „CLIPLoader” / „CLIPVisionLoader” na SVD — Wan ma oba.
+  // Nie mapuj samego „CLIPLoader” na mismatch.
   if (looksLikeClipVisionTypeMismatch(blob)) {
-    return clipVisionMismatchFriendly(blob, dump, ctx);
+    return clipVisionMismatchFriendly(blob, dump);
   }
 
   const firstLine = dump.split("\n").find((l) => l.trim().length > 0);

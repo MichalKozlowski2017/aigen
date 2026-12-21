@@ -657,6 +657,7 @@ export async function startMinimaxVideo(body: GenerateBody): Promise<{
     prompt: body.prompt,
     negativePrompt: "",
     kind: "video",
+    engine: spec.id,
   });
   const durationSec = clampMinimaxDuration(spec.id, body.durationSec);
   const imageUrl = await resolveImageUrl(body);

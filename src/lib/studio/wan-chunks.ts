@@ -3,16 +3,51 @@ import {
   effectiveDurationSec,
   snapWanLength,
 } from "./video-engines";
-import type { LtxChunkPlan, LtxChunkSpec } from "./ltx-chunks";
 
 export const WAN_CHUNK_OVERLAP = 1;
 
-export type WanChunkPlan = LtxChunkPlan;
-export type WanChunkSpec = LtxChunkSpec;
+export type ChunkSpec = {
+  /** Indeks 0-based */
+  index: number;
+  /** Długość odcinka w klatkach (Wan: 4n+1) */
+  length: number;
+  /** Unikalne klatki po sklejeniu (odcinek 0 = length, kolejne = length − overlap) */
+  uniqueFrames: number;
+};
+
+export type ChunkPlan = {
+  chunks: ChunkSpec[];
+  chunkCount: number;
+  /** Suma unikalnych klatek po sklejeniu z overlap */
+  totalUniqueFrames: number;
+  effectiveDurationSec: number;
+  fps: number;
+  overlap: number;
+  maxPerChunk: number;
+  /** true gdy >1 odcinek */
+  chunked: boolean;
+};
+
+export type WanChunkPlan = ChunkPlan;
+export type WanChunkSpec = ChunkSpec;
+
+/** Plan z jednym odcinkiem (LTX-2.5: całe wideo w jednym przejściu). */
+export function singleChunkPlan(length: number, fps: number): ChunkPlan {
+  return {
+    chunks: [{ index: 0, length, uniqueFrames: length }],
+    chunkCount: 1,
+    totalUniqueFrames: length,
+    effectiveDurationSec: effectiveDurationSec(length, fps),
+    fps,
+    overlap: 0,
+    maxPerChunk: length,
+    chunked: false,
+  };
+}
 
 /**
  * Dzieli żądane klatki Wan na odcinki ≤ SAFE max (4n+1, default 81)
- * z overlap 1 — ten sam wzorzec stitch co LTX / Legion CHUNK_SMOKE.
+ * z overlap 1 (ostatnia klatka odcinka startuje następny).
  */
 export function planWanChunks(
   requestedFrames: number,

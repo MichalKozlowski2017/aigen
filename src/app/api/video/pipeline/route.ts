@@ -61,7 +61,7 @@ export async function POST(request: Request) {
   const engine = parsed.data.videoEngine ?? "wan";
   if (!isChunkedVideoEngine(engine)) {
     return NextResponse.json(
-      { ok: false, error: "Pipeline tylko dla Wan/LTX (chunked)" },
+      { ok: false, error: "Pipeline tylko dla Wan 2.2 — LTX-2.5 robi całe wideo jednym zadaniem" },
       { status: 400 }
     );
   }
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         error:
-          "Ten klip mieści się w 1 chunku — użyj zwykłego /api/generate zamiast pipeline.",
+          "Ten klip mieści się w jednym odcinku — użyj zwykłego /api/generate zamiast pipeline.",
         videoPlan: previewPlan,
       },
       { status: 400 }
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
       nodeErrors?: unknown;
       comfyError?: unknown;
     };
-    // Remap with request engine so CLIPLoader dumps never become SVD copy.
+    // Mapuj błąd z silnikiem z żądania (komunikat pasuje do Wan).
     const rawForMap =
       e.nodeErrors != null || e.comfyError != null
         ? { error: e.comfyError, node_errors: e.nodeErrors }

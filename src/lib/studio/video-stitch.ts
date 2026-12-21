@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fetchComfyViewBlob } from "./comfy-client";
-import { LTX_CHUNK_OVERLAP } from "./ltx-chunks";
+import { WAN_CHUNK_OVERLAP } from "./wan-chunks";
 
 export type StitchClip = {
   filename: string;
@@ -44,7 +44,7 @@ export async function stitchComfyClips(options: {
   type: string;
   bytes: number;
 }> {
-  const overlap = options.overlapFrames ?? LTX_CHUNK_OVERLAP;
+  const overlap = options.overlapFrames ?? WAN_CHUNK_OVERLAP;
   const fps = Math.max(1, options.fps);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "aigen-stitch-"));
 

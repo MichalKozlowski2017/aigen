@@ -1,14 +1,8 @@
 /**
  * Orientacja wideo (Pion / Poziom / Auto).
- * Fast 480p: 480×832 vs 832×480 · Quality 720p: 720×1280 vs 1280×720.
+ * Wan 2.2: 832×480 / 480×832 · LTX-2.5: 1152×768 / 768×1152.
  */
-import { WAN_UI_LIMITS } from "./video-engines";
-import {
-  WAN_FAST_HEIGHT,
-  WAN_FAST_PORTRAIT_HEIGHT,
-  WAN_FAST_PORTRAIT_WIDTH,
-  WAN_FAST_WIDTH,
-} from "./wan-distill";
+import { LTX_UI_LIMITS, WAN_UI_LIMITS } from "./video-engines";
 
 export type VideoOrientationMode = "auto" | "portrait" | "landscape";
 export type VideoOrientationResolved = "portrait" | "landscape";
@@ -60,48 +54,30 @@ export function resolveVideoOrientation(options: {
   return options.lastExplicit ?? "landscape";
 }
 
-export function wanFastSize(
-  orientation: VideoOrientationResolved
-): { width: number; height: number } {
-  return orientation === "portrait"
-    ? { width: WAN_FAST_PORTRAIT_WIDTH, height: WAN_FAST_PORTRAIT_HEIGHT }
-    : { width: WAN_FAST_WIDTH, height: WAN_FAST_HEIGHT };
-}
+/** Silniki lokalne, które mają stałe pary wymiarów pion / poziom. */
+export type OrientedVideoEngine = "ltx" | "wan";
 
-export function wanQuality720Size(
+/** Kanoniczny rozmiar dla silnika i orientacji. LTX-2.5: co 64 px, Wan 2.2: 480p. */
+export function videoSizeForOrientation(
+  engine: OrientedVideoEngine,
   orientation: VideoOrientationResolved
 ): { width: number; height: number } {
+  const base =
+    engine === "ltx"
+      ? { long: LTX_UI_LIMITS.defaultWidth, short: LTX_UI_LIMITS.defaultHeight }
+      : { long: WAN_UI_LIMITS.defaultWidth, short: WAN_UI_LIMITS.defaultHeight };
   return orientation === "portrait"
-    ? {
-        width: WAN_UI_LIMITS.qualityHeight,
-        height: WAN_UI_LIMITS.qualityWidth,
-      }
-    : {
-        width: WAN_UI_LIMITS.qualityWidth,
-        height: WAN_UI_LIMITS.qualityHeight,
-      };
-}
-
-/** Canonical size for Wan preset + resolved orientation. */
-export function wanSizeForOrientation(
-  qualityPreset: string | undefined,
-  orientation: VideoOrientationResolved
-): { width: number; height: number } {
-  if (qualityPreset === "quality-720p") {
-    return wanQuality720Size(orientation);
-  }
-  // Fast / Smooth / Fast+upscale / quality-24-native → 480p geometry
-  return wanFastSize(orientation);
+    ? { width: base.short, height: base.long }
+    : { width: base.long, height: base.short };
 }
 
 /**
- * Resolve orientation + snap to Fast 480p / Quality 720p pair.
- * Used by UI and API so Pion/Poziom force dims even if width/height disagree.
+ * Rozwiązuje orientację i dobiera parę wymiarów silnika.
+ * UI i API: Pion/Poziom wymuszają wymiary nawet gdy width/height się nie zgadzają.
  */
-export function applyWanOrientationSize(options: {
+export function applyVideoOrientationSize(options: {
+  engine: OrientedVideoEngine;
   orientation?: VideoOrientationMode;
-  qualityPreset?: string;
-  wanDistillLora?: boolean;
   width?: number;
   height?: number;
   lastExplicit?: VideoOrientationResolved | null;
@@ -118,7 +94,7 @@ export function applyWanOrientationSize(options: {
     height: options.height,
     lastExplicit: options.lastExplicit,
   });
-  const size = wanSizeForOrientation(options.qualityPreset, orientation);
+  const size = videoSizeForOrientation(options.engine, orientation);
   return {
     orientation,
     width: size.width,

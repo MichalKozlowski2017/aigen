@@ -1,5 +1,6 @@
 /**
- * Serwerowa orkiestracja chunków Wan/LTX: c0 → last-frame → c1… → ffmpeg stitch.
+ * Serwerowa orkiestracja odcinków Wan 2.2: c0 → ostatnia klatka → c1… → ffmpeg stitch.
+ * LTX-2.5 tu nie trafia (jedno przejście, dźwięk zostaje w pliku z ComfyUI).
  * Stan: pamięć procesu + /tmp + durable JSON w Comfy input/ (przeżywa cold start Vercel).
  * GET /api/video/pipeline/[id] rehydrate z Comfy przy miss, potem tick (advance).
  */
@@ -23,18 +24,17 @@ import {
 } from "./comfy-progress";
 import { ensureStartImageInComfyInput } from "./ensure-start-image";
 import { recordGalleryOutputs } from "./gallery-index";
-import type { LtxChunkPlan } from "./ltx-chunks";
 import { preparePromptForModel } from "./prompt-boost";
 import type { GenerateBody } from "./schemas";
 import { pickChunkOutputs, type MediaRef } from "./video-outputs";
 import { runVideoPostProcess } from "./video-postprocess";
 import { stitchComfyClips } from "./video-stitch";
-import { applyWanOrientationSize } from "./video-orientation";
-import { coerceWanFast480pGeometry } from "./wan-distill";
+import { applyVideoOrientationSize } from "./video-orientation";
 import {
   buildWorkflow,
   isChunkedVideoEngine,
   planVideo,
+  type ChunkPlan,
   type VideoEngineId,
 } from "./workflow-builder";
 
@@ -50,10 +50,10 @@ export type VideoPipelineState = {
   status: VideoPipelineStatus;
   createdAt: number;
   updatedAt: number;
-  engine: "wan" | "ltx";
+  engine: "wan";
   /** Parametry do buildWorkflow (po boost promptu). */
   body: GenerateBody;
-  plan: LtxChunkPlan;
+  plan: ChunkPlan;
   chunkIndex: number;
   currentPromptId: string | null;
   clips: MediaRef[];
@@ -579,7 +579,7 @@ async function advancePipelineUnlocked(
     if (!picked.tail) {
       state.status = "failed";
       state.error =
-        "Brak klatki końcowej (wan-tail/ltx-tail) — nie można kontynuować chunków";
+        "Brak klatki końcowej (wan-tail) — nie można kontynuować chunków";
       state.progress = emptyProgress({
         percent: 100,
         stage: "fail",
@@ -641,10 +641,7 @@ async function finishStitch(
       // Pipeline 1-chunk + post (Smooth 24) — bez ffmpeg stitch
       finalClip = state.clips[0]!;
     } else {
-      const stitchPrefix =
-        state.engine === "wan"
-          ? "studio/video-wan-stitched"
-          : "studio/video-ltx-stitched";
+      const stitchPrefix = "studio/video-wan-stitched";
       // Overlap drop w Comfy (ImageFromBatch index 1 dla chunk>0) —
       // stitch bez ffmpeg trim, żeby -c copy mógł działać.
       const result = await stitchComfyClips({
@@ -679,10 +676,7 @@ async function finishStitch(
         postRife: wantRife,
         targetFps: 24,
         postUpscale: wantUpscale,
-        filenamePrefix:
-          state.engine === "wan"
-            ? "studio/video-wan-post"
-            : "studio/video-ltx-post",
+        filenamePrefix: "studio/video-wan-post",
       });
       finalClip = post.clip;
       state.postProcessWarnings = post.warnings;
@@ -760,7 +754,7 @@ export async function startVideoPipeline(
   }
   const engine = (rawBody.videoEngine ?? "wan") as VideoEngineId;
   if (!isChunkedVideoEngine(engine)) {
-    throw new Error("Pipeline tylko dla Wan/LTX");
+    throw new Error("Pipeline tylko dla Wan 2.2 (LTX-2.5 idzie jednym zadaniem przez /api/generate)");
   }
 
   const startImageRaw = rawBody.startImage?.trim();
@@ -777,24 +771,19 @@ export async function startVideoPipeline(
     prompt: rawBody.prompt,
     negativePrompt: rawBody.negativePrompt,
     kind: "video",
+    engine: "wan",
   });
 
-  // Orientacja (Pion/Poziom/Auto) + Fast 480p lock przed planem chunków
-  const oriented = applyWanOrientationSize({
-    orientation: rawBody.orientation,
-    qualityPreset: rawBody.qualityPreset,
-    wanDistillLora: rawBody.wanDistillLora,
-    width: rawBody.width,
-    height: rawBody.height,
-  });
-  const geo = coerceWanFast480pGeometry({
-    qualityPreset: rawBody.qualityPreset,
-    wanDistillLora: rawBody.wanDistillLora,
-    width: oriented.width,
-    height: oriented.height,
-    model: rawBody.model,
-    orientation: rawBody.orientation,
-  });
+  // Orientacja (Pion/Poziom) wymusza parę 832×480 / 480×832 przed planem odcinków
+  const oriented =
+    rawBody.orientation && rawBody.orientation !== "auto"
+      ? applyVideoOrientationSize({
+          engine: "wan",
+          orientation: rawBody.orientation,
+          width: rawBody.width,
+          height: rawBody.height,
+        })
+      : null;
 
   const body: GenerateBody = {
     ...rawBody,
@@ -803,9 +792,8 @@ export async function startVideoPipeline(
     startImage: ensured.startImage,
     startImageSource: undefined,
     videoEngine: engine,
-    width: geo.locked ? geo.width : oriented.width,
-    height: geo.locked ? geo.height : oriented.height,
-    ...(geo.locked ? { model: geo.model } : {}),
+    width: oriented?.width ?? rawBody.width,
+    height: oriented?.height ?? rawBody.height,
   };
 
   const videoPlan = planVideo(body);
@@ -827,7 +815,7 @@ export async function startVideoPipeline(
     status: "queued",
     createdAt: Date.now(),
     updatedAt: Date.now(),
-    engine: engine === "ltx" ? "ltx" : "wan",
+    engine: "wan",
     body,
     plan,
     chunkIndex: 0,
@@ -858,7 +846,6 @@ export async function startVideoPipeline(
   await enqueueChunk(state, 0);
 
   const warnings = [...boost.warnings];
-  if (geo.warning) warnings.push(geo.warning);
   if (!state.durableSavedAt) {
     warnings.push(
       "Nie zapisano stanu pipeline w Comfy input — po redeploy Vercel odzyskanie może się nie udać. Sprawdź COMFYUI_URL / upload."

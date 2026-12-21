@@ -1,13 +1,7 @@
-import {
-  peekComfyUrl,
-  resolveComfyUrl,
-} from "./comfy-url-store";
-import { FLUX_MODEL_ID } from "./flux";
+import { DEFAULT_IMAGE_ENGINE, resolveImageEngine } from "./image-engines";
 import type { StudioPublicConfig } from "./types";
 
 const DEFAULT_COMFY_URL = "http://127.0.0.1:8188";
-/** Checkpoint SDXL — opcja w dropdownie Obraz (nie domyślny silnik). */
-const DEFAULT_CHECKPOINT = "sd_xl_base_1.0.safetensors";
 
 function trimOrUndefined(value: string | undefined): string | undefined {
   const t = value?.trim();
@@ -15,16 +9,34 @@ function trimOrUndefined(value: string | undefined): string | undefined {
 }
 
 /**
- * Sync COMFYUI_URL — pamięć (override z Legion publish) albo env.
- * Preferuj `await getComfyUrlAsync()` w async ścieżkach (hydrate z KV).
+ * Adres ComfyUI z env COMFYUI_URL (bez końcowego „/”). Może mieć ścieżkę,
+ * np. Tailscale Funnel `https://legion.<tailnet>.ts.net/<sekret>` — wszystkie
+ * wywołania HTTP i WebSocket doklejają się do niej (`${base}/prompt`, `${base}/ws`).
  */
 export function getComfyUrl(): string {
-  return peekComfyUrl(DEFAULT_COMFY_URL);
+  return (trimOrUndefined(process.env.COMFYUI_URL) ?? DEFAULT_COMFY_URL).replace(
+    /\/+$/,
+    ""
+  );
 }
 
-/** Async: pamięć → Vercel KV (opcjonalnie) → env → default. */
+/** Async wariant (zostawiony dla istniejących wywołań). */
 export async function getComfyUrlAsync(): Promise<string> {
-  return resolveComfyUrl(DEFAULT_COMFY_URL);
+  return getComfyUrl();
+}
+
+/**
+ * Adres do pokazania w UI: host bez ścieżki-sekretu (Tailscale Funnel).
+ * `https://legion.x.ts.net/abc123` → `https://legion.x.ts.net/…`
+ */
+export function maskComfyUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const hasPath = u.pathname.replace(/\/+$/, "").length > 0;
+    return `${u.origin}${hasPath ? "/…" : ""}`;
+  } catch {
+    return url;
+  }
 }
 
 /** true gdy COMFYUI_URL to tunel / zdalny host (nie localhost / 127.0.0.1). */
@@ -61,18 +73,10 @@ export function isPipelineLegionWorker(): boolean {
   return v === "1" || v === "true" || v === "yes";
 }
 
-export function getDefaultCheckpoint(): string {
-  return (
-    trimOrUndefined(process.env.STUDIO_DEFAULT_CHECKPOINT) ?? DEFAULT_CHECKPOINT
-  );
-}
-
-/** Domyślny wybór w UI Obraz — Flux (jakość > czas). OVERRIDE: STUDIO_DEFAULT_IMAGE_MODEL=sdxl|flux|<plik> */
+/** Domyślny silnik w UI Obraz: FLUX 3. Override: STUDIO_DEFAULT_IMAGE_MODEL=flux3|moss|flux2 */
 export function getDefaultImageModel(): string {
   const raw = trimOrUndefined(process.env.STUDIO_DEFAULT_IMAGE_MODEL);
-  if (!raw || raw === "flux") return FLUX_MODEL_ID;
-  if (raw === "sdxl") return getDefaultCheckpoint();
-  return raw;
+  return raw ? resolveImageEngine(raw) : DEFAULT_IMAGE_ENGINE;
 }
 
 function buildPublicConfig(comfyUrl: string): StudioPublicConfig {
@@ -89,12 +93,11 @@ function buildPublicConfig(comfyUrl: string): StudioPublicConfig {
     minimaxApiKeyConfigured: Boolean(
       trimOrUndefined(process.env.MINIMAX_API_KEY)
     ),
-    defaultCheckpoint: getDefaultCheckpoint(),
     defaultImageModel: getDefaultImageModel(),
   };
 }
 
-/** Sync config (może być stale vs KV). Preferuj getStudioPublicConfigAsync. */
+/** Publiczna konfiguracja panelu (bez sekretów). */
 export function getStudioPublicConfig(): StudioPublicConfig {
   return buildPublicConfig(getComfyUrl());
 }

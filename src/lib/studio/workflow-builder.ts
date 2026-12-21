@@ -1,45 +1,41 @@
 import type { GenerateBody } from "./schemas";
-import { getDefaultCheckpoint } from "./config";
-import { DEFAULT_SDXL_NEGATIVE, DEFAULT_WAN_NEGATIVE } from "./defaults";
+import {
+  DEFAULT_LTX_NEGATIVE,
+  DEFAULT_MOSS_NEGATIVE,
+  DEFAULT_WAN_NEGATIVE,
+} from "./defaults";
 import {
   DEFAULT_FLUX_CLIP_TYPE,
-  DEFAULT_FLUX_GUIDANCE,
-  DEFAULT_FLUX_STEPS,
+  aspectLabel,
   getFluxClipName,
   getFluxUnetName,
   getFluxVaeName,
   getFluxWeightDtype,
-  isFluxModel,
-} from "./flux";
+  getImageEngine,
+  resolveImageEngine,
+  type ImageEngine,
+} from "./image-engines";
 import {
-  DEFAULT_CODEFORMER,
-  DEFAULT_LTX_CHECKPOINT,
-  DEFAULT_LTX_CLIP,
   DEFAULT_VIDEO_ENGINE,
   DEFAULT_WAN_CLIP,
-  DEFAULT_WAN_CLIP_VISION,
   DEFAULT_WAN_VAE,
   LTX_UI_LIMITS,
-  SVD_UI_LIMITS,
   WAN_UI_LIMITS,
+  clampLtxDuration,
   clampMinimaxDuration,
-  effectiveDurationSec,
   getMinimaxEngine,
   isMinimaxVideoEngine,
   isVideoEngine,
+  ltxFramesForDuration,
   minimaxUiLimits,
-  maxLtxDurationAtFps,
   maxWanDurationAtFps,
   preferredWanChunkLength,
-  resolveWanUnet,
-  snapLtxLength,
+  snapLtxSize,
   snapWanFps,
   snapWanLength,
   type VideoEngineId,
 } from "./video-engines";
 import {
-  detectWan22Availability,
-  isWan22FastMoeEnabled,
   WAN22_FAST_CFG,
   WAN22_FAST_HIGH_END_STEP,
   WAN22_FAST_LORA_STRENGTH,
@@ -48,32 +44,32 @@ import {
   WAN22_FAST_SCHEDULER,
   WAN22_FAST_SHIFT,
   WAN22_FAST_STEPS,
-  WAN22_MOE_UNSTABLE_NOTE,
-  type Wan22Detect,
+  WAN22_I2V_HIGH_NOISE_FP8,
+  WAN22_I2V_LOW_NOISE_FP8,
+  WAN22_LIGHTX2V_LORA_HIGH,
+  WAN22_LIGHTX2V_LORA_LOW,
 } from "./wan22";
-import { LTX_CHUNK_OVERLAP, planLtxChunks, type LtxChunkPlan } from "./ltx-chunks";
-import { WAN_CHUNK_OVERLAP, planWanChunks } from "./wan-chunks";
-import txt2imgFluxTemplate from "./workflows/txt2img-flux.json";
-import txt2imgTemplate from "./workflows/txt2img-sdxl.json";
-import txt2videoLtxTemplate from "./workflows/txt2video-ltx.json";
-import txt2videoSvdTemplate from "./workflows/txt2video-svd.json";
+import {
+  WAN_CHUNK_OVERLAP,
+  planWanChunks,
+  singleChunkPlan,
+  type ChunkPlan,
+} from "./wan-chunks";
+import { applyVideoOrientationSize } from "./video-orientation";
+import img2videoLtx25Template from "./workflows/img2video-ltx25.json";
+import txt2imgFlux2Template from "./workflows/txt2img-flux2.json";
+import txt2imgFlux3Template from "./workflows/txt2img-flux3.json";
+import txt2imgMossTemplate from "./workflows/txt2img-moss.json";
 import txt2videoWanTemplate from "./workflows/txt2video-wan.json";
 
-export type { LtxChunkPlan } from "./ltx-chunks";
-export { planLtxChunks } from "./ltx-chunks";
+export type { ChunkPlan } from "./wan-chunks";
 export { planWanChunks } from "./wan-chunks";
-
-export { DEFAULT_SDXL_NEGATIVE } from "./defaults";
+export { DEFAULT_LTX_NEGATIVE, DEFAULT_MOSS_NEGATIVE, DEFAULT_WAN_NEGATIVE } from "./defaults";
 export {
   DEFAULT_VIDEO_ENGINE,
-  DEFAULT_WAN_UNET,
-  DEFAULT_WAN_UNET_720P,
   DEFAULT_WAN_CLIP,
   DEFAULT_WAN_VAE,
-  DEFAULT_WAN_CLIP_VISION,
-  DEFAULT_LTX_CHECKPOINT,
-  DEFAULT_LTX_CLIP,
-  DEFAULT_CODEFORMER,
+  LTX25_MODEL_FILES,
   WAN_UI_LIMITS,
   WAN_FPS_OPTIONS,
   WAN_CHUNK_SMOKE,
@@ -87,112 +83,40 @@ export {
   MINIMAX_API_KEY_ENV,
   MINIMAX_H3_LITE_MODEL,
   MINIMAX_VIDEO_ENGINES,
+  clampLtxDuration,
   clampMinimaxDuration,
   formatUsdPerSec,
   getMinimaxEngine,
   isMinimaxVideoEngine,
+  ltxFramesForDuration,
   minimaxEstimatedUsd,
   minimaxUiLimits,
-  SVD_UI_LIMITS,
+  snapLtxSize,
   VIDEO_ENGINE_OPTIONS,
   clampH3LiteDuration,
   h3LiteEstimatedUsd,
   videoEngineSkipsComfyHealth,
   snapWanLength,
   snapWanFps,
-  snapLtxLength,
   maxWanDurationAtFps,
-  maxLtxDurationAtFps,
   effectiveDurationSec,
   isChunkedVideoEngine,
   preferredWanChunkLength,
-  resolveWanUnet,
   type VideoEngineId,
   type WanChunkLengthOption,
 } from "./video-engines";
 export {
-  detectWan22Availability,
-  isWan22FastMoeEnabled,
-  WAN22_I2V_HIGH_NOISE_FP8,
-  WAN22_I2V_LOW_NOISE_FP8,
-  WAN22_I2V_HIGH_NOISE_FP8_FUSED,
-  WAN22_I2V_LOW_NOISE_FP8_FUSED,
-  WAN22_LIGHTX2V_LORA_HIGH,
-  WAN22_LIGHTX2V_LORA_LOW,
-  WAN22_HF_DISTILL,
-  WAN22_HF_COMFY_ORG,
-  WAN22_FAST_STEPS,
-  WAN22_FAST_CFG,
-  WAN22_FAST_SAMPLER,
-  WAN22_FAST_SCHEDULER,
-  WAN22_FAST_SHIFT,
-  WAN22_MOE_UNSTABLE_NOTE,
-  type Wan22Detect,
-} from "./wan22";
-
-export { DEFAULT_WAN_NEGATIVE } from "./defaults";
-export {
-  DEFAULT_WAN_QUALITY_PRESET,
-  DEFAULT_WAN_FAST_STEPS,
-  WAN_QUALITY_PRESETS,
-  WAN_QUALITY_PRESETS_UI,
-  getWanQualityPreset,
-  type WanQualityPreset,
-  type WanQualityPresetId,
-} from "./video-presets";
-export {
-  WAN_DISTILL_LORA_FILENAME,
-  WAN_DISTILL_STEPS_MAX,
-  WAN_DISTILL_STEPS_MIN,
-  clampWanDistillSteps,
-  coerceWanFast480pGeometry,
-  resolveWanDistillLora,
-  wantsWanDistill,
-} from "./wan-distill";
-export {
   VIDEO_ORIENTATION_LAST_KEY,
   VIDEO_ORIENTATION_OPTIONS,
   VIDEO_ORIENTATION_STORAGE_KEY,
-  applyWanOrientationSize,
+  applyVideoOrientationSize,
   parseVideoOrientationMode,
   parseVideoOrientationResolved,
   resolveVideoOrientation,
-  wanFastSize,
-  wanQuality720Size,
-  wanSizeForOrientation,
+  videoSizeForOrientation,
   type VideoOrientationMode,
   type VideoOrientationResolved,
 } from "./video-orientation";
-import {
-  WAN_DISTILL_CFG,
-  WAN_DISTILL_SAMPLER,
-  WAN_DISTILL_SCHEDULER,
-  WAN_DISTILL_STEPS,
-  WAN_DISTILL_STRENGTH,
-  WAN_FAST_NO_LORA_CFG,
-  WAN_FAST_NO_LORA_SAMPLER,
-  WAN_FAST_NO_LORA_SCHEDULER,
-  WAN_FAST_NO_LORA_STEPS,
-  clampWanDistillSteps,
-  coerceWanFast480pGeometry,
-  resolveWanDistillLora,
-  wantsWanDistill,
-} from "./wan-distill";
-import { applyWanOrientationSize } from "./video-orientation";
-import {
-  WAN_SAGE_ATTENTION_MODE,
-  WAN_SAGE_NODE_CLASS,
-  resolveWanSageAttentionNode,
-} from "./wan-sage";
-import { getWanQualityPreset } from "./video-presets";
-import { comfyHasNodeClass } from "./comfy-client";
-
-/** Node wymagany przez Wan 2.2 MoE (dual KSamplerAdvanced). Brak → Wan 2.1. */
-const WAN22_MOE_REQUIRED_NODE = "KSamplerAdvanced";
-
-function deepClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
 
 type WorkflowNode = {
   class_type: string;
@@ -201,10 +125,49 @@ type WorkflowNode = {
 
 type WorkflowGraph = Record<string, WorkflowNode>;
 
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function asGraph(raw: unknown): WorkflowGraph {
   const clone = deepClone(raw) as Record<string, unknown>;
   delete clone._meta;
   return clone as WorkflowGraph;
+}
+
+type TemplateValue = string | number | boolean;
+
+/**
+ * Wstawia wartości w miejsca {{KLUCZ}} (jak `comfy.ts fill()` w skillu comfyui):
+ * pole równe dokładnie „{{KLUCZ}}” dostaje wartość z typem (liczba, bool),
+ * a w dłuższym tekście placeholder jest zamieniany na tekst.
+ */
+export function fillTemplate(
+  raw: unknown,
+  values: Record<string, TemplateValue>
+): WorkflowGraph {
+  const visit = (node: unknown): unknown => {
+    if (typeof node === "string") {
+      const exact = /^\{\{([A-Z_]+)\}\}$/.exec(node);
+      if (exact && exact[1]! in values) return values[exact[1]!];
+      return node.replace(/\{\{([A-Z_]+)\}\}/g, (match, key: string) =>
+        key in values ? String(values[key]) : match
+      );
+    }
+    if (Array.isArray(node)) return node.map(visit);
+    if (node && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) out[k] = visit(v);
+      return out;
+    }
+    return node;
+  };
+  const graph = asGraph(visit(raw));
+  const left = JSON.stringify(graph).match(/\{\{[A-Z_]+\}\}/g);
+  if (left) {
+    throw new Error(`Workflow ma niewypełnione pola: ${[...new Set(left)].join(", ")}`);
+  }
+  return graph;
 }
 
 function imageBasename(raw: string | undefined): string {
@@ -212,15 +175,23 @@ function imageBasename(raw: string | undefined): string {
   return v.includes("/") ? v.slice(v.lastIndexOf("/") + 1) : v;
 }
 
+function resolveSeed(seed: number | undefined): number {
+  return seed === undefined || seed < 0
+    ? Math.floor(Math.random() * 2_147_483_647)
+    : seed;
+}
+
+export type WorkflowEngine = ImageEngine | "ltx" | "wan";
+
 export type BuildWorkflowResult = {
   workflow: WorkflowGraph;
   template: string;
-  engine: "flux" | "sdxl" | "svd" | "ltx" | "wan";
-  /** Ostrzeżenia (np. brak LoRA distill) — UI / pipeline może dołączyć. */
+  engine: WorkflowEngine;
+  /** Ostrzeżenia dla UI / pipeline. */
   warnings?: string[];
 };
 
-/** Buduje workflow ComfyUI API z pól formularza (async — sprawdza LoRA na Comfy). */
+/** Buduje workflow ComfyUI API z pól formularza. */
 export async function buildWorkflow(
   body: GenerateBody
 ): Promise<BuildWorkflowResult> {
@@ -232,38 +203,37 @@ export async function buildWorkflow(
       );
     }
     if (engine === "wan") {
-      const { workflow, warnings } = await buildWanVideoWorkflow(body);
       return {
-        workflow,
+        workflow: buildWanVideoWorkflow(body),
         template: "txt2video-wan",
         engine: "wan",
-        warnings,
-      };
-    }
-    if (engine === "ltx") {
-      return {
-        workflow: buildLtxVideoWorkflow(body),
-        template: "txt2video-ltx",
-        engine: "ltx",
       };
     }
     return {
-      workflow: buildSvdVideoWorkflow(body),
-      template: "txt2video-svd",
-      engine: "svd",
+      workflow: buildLtxVideoWorkflow(body),
+      template: "img2video-ltx25",
+      engine: "ltx",
     };
   }
-  if (isFluxModel(body.model)) {
+  const engine = resolveImageEngine(body.model);
+  if (engine === "flux2") {
     return {
-      workflow: buildFluxImageWorkflow(body),
+      workflow: buildFlux2ImageWorkflow(body),
       template: "txt2img-flux2",
-      engine: "flux",
+      engine,
+    };
+  }
+  if (engine === "moss") {
+    return {
+      workflow: buildMossImageWorkflow(body),
+      template: "txt2img-moss",
+      engine,
     };
   }
   return {
-    workflow: buildSdxlImageWorkflow(body),
-    template: "txt2img-sdxl",
-    engine: "sdxl",
+    workflow: buildFlux3ImageWorkflow(body),
+    template: "txt2img-flux3",
+    engine,
   };
 }
 
@@ -275,84 +245,90 @@ export function resolveVideoEngine(body: {
     return body.videoEngine;
   }
   const m = body.model?.toLowerCase() ?? "";
-  if (m.includes("svd")) return "svd";
-  if (m.includes("ltx")) return "ltx";
   if (m.includes("wan")) return "wan";
+  if (m.includes("ltx")) return "ltx";
   return DEFAULT_VIDEO_ENGINE;
+}
+
+function imageSize(body: GenerateBody): { width: number; height: number } {
+  // EmptyFlux2LatentImage: wielokrotność 16
+  const snap = (v: number | undefined) =>
+    Math.max(256, Math.round((v ?? 1024) / 16) * 16);
+  return { width: snap(body.width), height: snap(body.height) };
+}
+
+function setBatch(graph: WorkflowGraph, nodeId: string, batch: number | undefined) {
+  if (graph[nodeId]) graph[nodeId].inputs.batch_size = Math.max(1, batch ?? 1);
+}
+
+/**
+ * FLUX 3 Klein: Qwen3-VL 4B jako tekst, KSampler euler/simple, cfg 1.
+ * Z włączonym upsample prompt rozpisuje Qwen 3.5 9B (węzły 30–33);
+ * tekst po rozpisaniu wraca w wyjściu PreviewAny (33).
+ */
+function buildFlux3ImageWorkflow(body: GenerateBody): WorkflowGraph {
+  const spec = getImageEngine("flux3");
+  const { width, height } = imageSize(body);
+  const graph = fillTemplate(txt2imgFlux3Template, {
+    PROMPT: body.prompt,
+    SEED: resolveSeed(body.seed),
+    WIDTH: width,
+    HEIGHT: height,
+    STEPS: body.steps ?? spec.defaultSteps,
+    GUIDANCE: body.cfg ?? spec.defaultCfg,
+    PREFIX: "studio/txt2img-flux3",
+    UPSAMPLE: body.upsample !== false,
+    ASPECT: aspectLabel(width, height),
+  });
+  setBatch(graph, "6", body.batch);
+  return graph;
+}
+
+/** MOSS-Image SFT: Qwen 3.5 9B jako tekst, er_sde/simple, cfg 2.5, z negatywem. */
+function buildMossImageWorkflow(body: GenerateBody): WorkflowGraph {
+  const spec = getImageEngine("moss");
+  const { width, height } = imageSize(body);
+  const graph = fillTemplate(txt2imgMossTemplate, {
+    PROMPT: body.prompt,
+    NEGATIVE: body.negativePrompt?.trim() || DEFAULT_MOSS_NEGATIVE,
+    SEED: resolveSeed(body.seed),
+    WIDTH: width,
+    HEIGHT: height,
+    STEPS: body.steps ?? spec.defaultSteps,
+    GUIDANCE: body.cfg ?? spec.defaultCfg,
+    PREFIX: "studio/txt2img-moss",
+  });
+  setBatch(graph, "6", body.batch);
+  return graph;
 }
 
 /**
  * Flux.2 Dev (fp8): UNETLoader + CLIPLoader(type=flux2) + VAE + FluxGuidance
  * + Flux2Scheduler + EmptyFlux2LatentImage + SamplerCustomAdvanced.
  */
-function buildFluxImageWorkflow(body: GenerateBody): WorkflowGraph {
-  const graph = asGraph(txt2imgFluxTemplate);
-  const seed =
-    body.seed === undefined || body.seed < 0
-      ? Math.floor(Math.random() * 2_147_483_647)
-      : body.seed;
+function buildFlux2ImageWorkflow(body: GenerateBody): WorkflowGraph {
+  const spec = getImageEngine("flux2");
+  const graph = asGraph(txt2imgFlux2Template);
+  const { width, height } = imageSize(body);
 
-  const width = body.width ?? 1024;
-  const height = body.height ?? 1024;
-  const steps = body.steps ?? DEFAULT_FLUX_STEPS;
-  const guidance = body.cfg ?? DEFAULT_FLUX_GUIDANCE;
-
-  const unet =
-    body.model?.trim() && body.model.trim().toLowerCase() !== "flux"
-      ? body.model.trim()
-      : getFluxUnetName();
-
-  graph["122"].inputs.unet_name = unet;
+  graph["122"].inputs.unet_name = getFluxUnetName();
   graph["122"].inputs.weight_dtype = getFluxWeightDtype();
   graph["111"].inputs.clip_name = getFluxClipName();
   graph["111"].inputs.type = DEFAULT_FLUX_CLIP_TYPE;
   graph["111"].inputs.device = "default";
   graph["108"].inputs.vae_name = getFluxVaeName();
   graph["115"].inputs.text = body.prompt;
-  graph["106"].inputs.guidance = guidance;
+  graph["106"].inputs.guidance = body.cfg ?? spec.defaultCfg;
   graph["113"].inputs.width = width;
   graph["113"].inputs.height = height;
   graph["113"].inputs.batch_size = body.batch ?? 1;
-  graph["112"].inputs.steps = steps;
+  graph["112"].inputs.steps = body.steps ?? spec.defaultSteps;
   graph["112"].inputs.width = width;
   graph["112"].inputs.height = height;
-  graph["114"].inputs.noise_seed = seed;
+  graph["114"].inputs.noise_seed = resolveSeed(body.seed);
 
   return graph;
 }
-
-function buildSdxlImageWorkflow(body: GenerateBody): WorkflowGraph {
-  const graph = asGraph(txt2imgTemplate);
-  const ckpt = body.model?.trim() || getDefaultCheckpoint();
-  const seed =
-    body.seed === undefined || body.seed < 0
-      ? Math.floor(Math.random() * 2_147_483_647)
-      : body.seed;
-
-  graph["4"].inputs.ckpt_name = ckpt;
-  graph["5"].inputs.width = body.width ?? 1024;
-  graph["5"].inputs.height = body.height ?? 1024;
-  graph["5"].inputs.batch_size = body.batch ?? 1;
-  graph["6"].inputs.text = body.prompt;
-  graph["7"].inputs.text =
-    body.negativePrompt?.trim() || DEFAULT_SDXL_NEGATIVE;
-  graph["3"].inputs.seed = seed;
-  graph["3"].inputs.steps = body.steps ?? 30;
-  graph["3"].inputs.cfg = body.cfg ?? 5.5;
-  graph["3"].inputs.sampler_name = "dpmpp_2m";
-  graph["3"].inputs.scheduler = "karras";
-
-  return graph;
-}
-
-/** @deprecated użyj WAN/LTX/SVD_UI_LIMITS — zostawione dla starych importów */
-export const VIDEO_UI_LIMITS = {
-  ...SVD_UI_LIMITS,
-  schemaMaxFrames: SVD_UI_LIMITS.schemaMaxFrames,
-  minFramesSvd: SVD_UI_LIMITS.minFrames,
-  comfortFrames: SVD_UI_LIMITS.comfortFrames,
-  note: `${WAN_UI_LIMITS.note} ${LTX_UI_LIMITS.note} ${SVD_UI_LIMITS.note}`,
-} as const;
 
 export function estimateVideoFrames(durationSec: number, fps: number): number {
   return Math.max(1, Math.round(durationSec * fps));
@@ -365,20 +341,20 @@ export type VideoPlan = {
   fps: number;
   /** Czas zadany przez usera (po clamp UI maxDurationSec). */
   durationSec: number;
-  /** Faktyczna długość po stitch = uniqueFrames/fps */
+  /** Faktyczna długość po sklejeniu = uniqueFrames/fps */
   effectiveDurationSec: number;
   /** Unikalne klatki w finalnym mp4 (po overlap) */
   frames: number;
   /** true gdy UI musiał przyciąć czas do maxDurationSec */
   durationClamped: boolean;
-  /** Max s jednego chunka przy FPS (121/fps) — nie limituje długiego wideo */
+  /** Max s jednego odcinka przy FPS */
   maxDurationAtFps: number;
   vramRisky: boolean;
-  /** Plan chunków Wan/LTX (1 = bez dzielenia) */
-  chunkPlan?: LtxChunkPlan;
+  /** Plan odcinków (LTX-2.5 = zawsze 1, Wan = 81 klatek na odcinek) */
+  chunkPlan?: ChunkPlan;
+  /** true gdy wynik ma ścieżkę dźwiękową (LTX-2.5, MiniMax) */
+  hasAudio?: boolean;
 };
-
-export type SvdVideoPlan = VideoPlan;
 
 export function planVideo(body: {
   videoEngine?: string;
@@ -394,11 +370,10 @@ export function planVideo(body: {
     return planMinimaxVideo({ ...body, videoEngine: engine });
   }
   if (engine === "wan") return planWanVideo(body);
-  if (engine === "ltx") return planLtxVideo(body);
-  return planSvdVideo(body);
+  return planLtxVideo(body);
 }
 
-/** Jedno wywołanie MiniMax (model + rozdzielczość). Bez chunków, RIFE i upscale. */
+/** Jedno wywołanie MiniMax (model + rozdzielczość). Bez odcinków, RIFE i upscale. */
 export function planMinimaxVideo(body: {
   videoEngine?: string;
   durationSec?: number;
@@ -425,63 +400,13 @@ export function planMinimaxVideo(body: {
     durationClamped: Math.abs(requested - durationSec) > 0.05,
     maxDurationAtFps: spec.maxDurationSec,
     vramRisky: false,
+    hasAudio: true,
   };
 }
 
-/** Jedno wywołanie MiniMax-H3-Lite 768P. Bez chunków, RIFE i upscale. */
+/** Jedno wywołanie MiniMax-H3-Lite 768P. Bez odcinków, RIFE i upscale. */
 export function planH3LiteVideo(body: { durationSec?: number }): VideoPlan {
   return planMinimaxVideo({ videoEngine: "h3-lite", durationSec: body.durationSec });
-}
-
-export function planSvdVideo(body: {
-  width?: number;
-  height?: number;
-  fps?: number;
-  durationSec?: number;
-}): VideoPlan {
-  const width =
-    Math.round(
-      Math.min(body.width ?? SVD_UI_LIMITS.defaultWidth, SVD_UI_LIMITS.maxWidth) /
-        8
-    ) * 8;
-  const height =
-    Math.round(
-      Math.min(
-        body.height ?? SVD_UI_LIMITS.defaultHeight,
-        SVD_UI_LIMITS.maxHeight
-      ) / 8
-    ) * 8;
-  const fps = Math.min(
-    Math.max(Math.round(body.fps ?? SVD_UI_LIMITS.defaultFps), 1),
-    SVD_UI_LIMITS.maxFps
-  );
-  const maxDurationAtFps = SVD_UI_LIMITS.maxDurationSec;
-  const requested = Math.max(
-    body.durationSec ?? SVD_UI_LIMITS.defaultDurationSec,
-    1
-  );
-  const durationSec = Math.min(requested, maxDurationAtFps);
-  const frames = Math.min(
-    estimateVideoFrames(durationSec, fps),
-    SVD_UI_LIMITS.schemaMaxFrames
-  );
-  const effective = effectiveDurationSec(frames, fps);
-
-  return {
-    engine: "svd",
-    width: Math.max(16, width),
-    height: Math.max(16, height),
-    fps,
-    durationSec,
-    effectiveDurationSec: effective,
-    frames,
-    durationClamped: requested > maxDurationAtFps + 0.05,
-    maxDurationAtFps,
-    vramRisky:
-      frames > SVD_UI_LIMITS.comfortFrames ||
-      effective > SVD_UI_LIMITS.comfortDurationSec ||
-      fps > SVD_UI_LIMITS.comfortFps,
-  };
 }
 
 export function planWanVideo(body: {
@@ -489,8 +414,7 @@ export function planWanVideo(body: {
   height?: number;
   fps?: number;
   durationSec?: number;
-  model?: string;
-  /** UI / API override max klatek/chunk (4n+1). Domyślnie: Fast 81 / Quality720 65. */
+  /** UI / API override max klatek/odcinek (4n+1). Domyślnie 81 (480p) / 65 (720p). */
   maxPerChunk?: number;
 }): VideoPlan {
   const width =
@@ -505,14 +429,12 @@ export function planWanVideo(body: {
         WAN_UI_LIMITS.maxHeight
       ) / 16
     ) * 16;
-  // UI: 16 | 24; requestedFrames = duration × fps → prefer 81 Fast / 65 @720p
   const fps = snapWanFps(
     Math.min(
       Math.max(Math.round(body.fps ?? WAN_UI_LIMITS.defaultFps), 1),
       WAN_UI_LIMITS.maxFps
     )
   );
-  const maxChunkDuration = maxWanDurationAtFps(fps);
   const requested = Math.max(
     body.durationSec ?? WAN_UI_LIMITS.defaultDurationSec,
     1
@@ -522,15 +444,10 @@ export function planWanVideo(body: {
   const maxPerChunk = preferredWanChunkLength({
     width,
     height,
-    model: body.model,
     override: body.maxPerChunk,
   });
   const chunkPlan = planWanChunks(requestedFrames, fps, { maxPerChunk });
-  const frames = chunkPlan.totalUniqueFrames;
-  const effective = chunkPlan.effectiveDurationSec;
-  const shortSide = Math.min(width, height);
-  const longSide = Math.max(width, height);
-  const is720 = shortSide >= 640 || longSide >= 1024;
+  const is720 = Math.min(width, height) >= 640 || Math.max(width, height) >= 1024;
   const comfort = is720
     ? WAN_UI_LIMITS.comfortLength720
     : WAN_UI_LIMITS.comfortLength;
@@ -541,306 +458,152 @@ export function planWanVideo(body: {
     height: Math.max(64, height),
     fps,
     durationSec,
-    effectiveDurationSec: effective,
-    frames,
+    effectiveDurationSec: chunkPlan.effectiveDurationSec,
+    frames: chunkPlan.totalUniqueFrames,
     durationClamped: requested > WAN_UI_LIMITS.maxDurationSec + 0.05,
-    maxDurationAtFps: maxChunkDuration,
-    // Fast 480p @81 = OK; Quality 720p @>65 lub sam 720p = ostrzeżenie
-    vramRisky:
-      chunkPlan.chunks.some((c) => c.length > comfort) || is720,
+    maxDurationAtFps: maxWanDurationAtFps(fps),
+    vramRisky: chunkPlan.chunks.some((c) => c.length > comfort) || is720,
     chunkPlan,
+    hasAudio: false,
   };
-}
-
-export function planLtxVideo(body: {
-  width?: number;
-  height?: number;
-  fps?: number;
-  durationSec?: number;
-}): VideoPlan {
-  const width =
-    Math.round(
-      Math.min(body.width ?? LTX_UI_LIMITS.defaultWidth, LTX_UI_LIMITS.maxWidth) /
-        32
-    ) * 32;
-  const height =
-    Math.round(
-      Math.min(
-        body.height ?? LTX_UI_LIMITS.defaultHeight,
-        LTX_UI_LIMITS.maxHeight
-      ) / 32
-    ) * 32;
-  const fps = Math.min(
-    Math.max(Math.round(body.fps ?? LTX_UI_LIMITS.defaultFps), 1),
-    LTX_UI_LIMITS.maxFps
-  );
-  const maxChunkDuration = maxLtxDurationAtFps(fps);
-  const requested = Math.max(
-    body.durationSec ?? LTX_UI_LIMITS.defaultDurationSec,
-    1
-  );
-  const durationSec = Math.min(requested, LTX_UI_LIMITS.maxDurationSec);
-  const requestedFrames = estimateVideoFrames(durationSec, fps);
-  const chunkPlan = planLtxChunks(requestedFrames, fps);
-  const frames = chunkPlan.totalUniqueFrames;
-  const effective = chunkPlan.effectiveDurationSec;
-
-  return {
-    engine: "ltx",
-    width: Math.max(64, width),
-    height: Math.max(64, height),
-    fps,
-    durationSec,
-    effectiveDurationSec: effective,
-    frames,
-    durationClamped: requested > LTX_UI_LIMITS.maxDurationSec + 0.05,
-    maxDurationAtFps: maxChunkDuration,
-    // Chunki ≤121 = Legion SAFE; ostrzegaj tylko gdy pojedynczy odcinek > comfort
-    vramRisky: chunkPlan.chunks.some(
-      (c) => c.length > LTX_UI_LIMITS.comfortLength
-    ),
-    chunkPlan,
-  };
-}
-
-function buildSvdVideoWorkflow(body: GenerateBody): WorkflowGraph {
-  const graph = asGraph(txt2videoSvdTemplate);
-  const ckpt = body.model?.trim() || "svd_xt.safetensors";
-  const seed =
-    body.seed === undefined || body.seed < 0
-      ? Math.floor(Math.random() * 2_147_483_647)
-      : body.seed;
-
-  const plan = planSvdVideo(body);
-
-  graph["1"].class_type = "ImageOnlyCheckpointLoader";
-  graph["1"].inputs.ckpt_name = ckpt;
-  graph["2"].class_type = "LoadImage";
-  graph["2"].inputs.image = imageBasename(body.startImage);
-  graph["3"].inputs.width = plan.width;
-  graph["3"].inputs.height = plan.height;
-  graph["3"].inputs.video_frames = plan.frames;
-  graph["3"].inputs.fps = plan.fps;
-  graph["3"].inputs.motion_bucket_id = 127;
-  graph["3"].inputs.augmentation_level = 0;
-  graph["4"].inputs.seed = seed;
-  graph["4"].inputs.steps = body.steps ?? 20;
-  graph["4"].inputs.cfg = body.cfg ?? 2.5;
-  graph["6"].inputs.frame_rate = plan.fps;
-
-  if (body.faceRestore) {
-    spliceFaceRestore(graph, "5", "6", body.faceRestoreFidelity);
-  }
-
-  return graph;
 }
 
 /**
- * Wan I2V — Fast domyślnie Wan 2.1 UNET + lightx2v distill LoRA.
- * Wan 2.2 MoE tylko gdy WAN22_MOE_ENABLE=1 (RTX 5080 / sm_120 CUDA unstable).
- * CLIPLoader(type=wan) + CLIPVision + WanImageToVideo + ModelSamplingSD3
- * + KSampler(+ opcjonalnie Advanced MoE) + VHS. Opcjonalnie CodeFormer; tail.
+ * LTX-2.5: jedno przejście, 24 fps, pełne sekundy 1–10 (klatki = 24·s + 1),
+ * wymiary co 64 px. Plan zawsze ma jeden odcinek.
  */
-async function buildWanVideoWorkflow(body: GenerateBody): Promise<{
-  workflow: WorkflowGraph;
-  warnings: string[];
-}> {
-  const graph = asGraph(txt2videoWanTemplate);
-  const warnings: string[] = [];
-  const seed =
-    body.seed === undefined || body.seed < 0
-      ? Math.floor(Math.random() * 2_147_483_647)
-      : body.seed;
+export function planLtxVideo(body: {
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}): VideoPlan {
+  const width = snapLtxSize(body.width ?? LTX_UI_LIMITS.defaultWidth, LTX_UI_LIMITS.maxWidth);
+  const height = snapLtxSize(
+    body.height ?? LTX_UI_LIMITS.defaultHeight,
+    LTX_UI_LIMITS.maxHeight
+  );
+  const fps = LTX_UI_LIMITS.defaultFps;
+  const requested = body.durationSec ?? LTX_UI_LIMITS.defaultDurationSec;
+  const durationSec = clampLtxDuration(requested);
+  const frames = ltxFramesForDuration(durationSec);
+  return {
+    engine: "ltx",
+    width,
+    height,
+    fps,
+    durationSec,
+    effectiveDurationSec: Math.round((frames / fps) * 100) / 100,
+    frames,
+    durationClamped: requested > LTX_UI_LIMITS.maxDurationSec + 0.05,
+    maxDurationAtFps: LTX_UI_LIMITS.maxDurationSec,
+    vramRisky:
+      frames > LTX_UI_LIMITS.comfortLength &&
+      width * height > LTX_UI_LIMITS.comfortPixels,
+    chunkPlan: singleChunkPlan(frames, fps),
+    hasAudio: true,
+  };
+}
 
-  const preset = getWanQualityPreset(body.qualityPreset);
-  const wantDistill =
-    body.wanDistillLora !== false &&
-    (body.wanDistillLora === true ||
-      preset?.useDistillLora === true ||
-      wantsWanDistill(body.qualityPreset));
-
-  // Orientacja UI (Pion/Poziom/Auto) → Fast 480p / Quality 720p pair
-  const oriented = applyWanOrientationSize({
+/** Pion/Poziom wymusza parę wymiarów silnika; Auto zostawia width/height z formularza. */
+function orientedSize(
+  engine: "ltx" | "wan",
+  body: GenerateBody
+): { width?: number; height?: number } {
+  if (!body.orientation || body.orientation === "auto") {
+    return { width: body.width, height: body.height };
+  }
+  const size = applyVideoOrientationSize({
+    engine,
     orientation: body.orientation,
-    qualityPreset: body.qualityPreset,
-    wanDistillLora: body.wanDistillLora,
     width: body.width,
     height: body.height,
   });
+  return { width: size.width, height: size.height };
+}
 
-  // Fast + lightx2v = tylko 480p (nie mieszaj UNET 720p z LoRA 480p)
-  // Portrait-aware: 832×480 / 480×832 (#24) + wymuszenie z orientation
-  const geo = coerceWanFast480pGeometry({
-    qualityPreset: body.qualityPreset,
-    wanDistillLora: body.wanDistillLora,
-    width: oriented.width,
-    height: oriented.height,
-    model: body.model,
-    orientation: body.orientation,
+/**
+ * LTX-2.5 I2V z dźwiękiem (oficjalny szablon video_ltx2_5_i2v):
+ * dwa etapy próbkowania (połowa rozdzielczości → upscaler latentu ×2),
+ * Gemma 4 12B jako tekst, opcjonalnie rozpisanie promptu przez Gemma 4 E2B.
+ * Wyjście: SaveVideo (mp4 z audio) jako studio/video-ltx-c0.
+ */
+function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
+  const plan = planLtxVideo({
+    ...orientedSize("ltx", body),
+    durationSec: body.durationSec,
   });
-  if (geo.warning) warnings.push(geo.warning);
-  const bodyForPlan: GenerateBody = {
-    ...body,
-    width: geo.locked ? geo.width : oriented.width,
-    height: geo.locked ? geo.height : oriented.height,
-    ...(geo.locked ? { model: geo.model } : {}),
-  };
+  return fillTemplate(img2videoLtx25Template, {
+    PROMPT:
+      body.prompt?.trim() ||
+      "cinematic motion, natural movement, detailed, realistic lighting",
+    NEGATIVE: body.negativePrompt?.trim() || DEFAULT_LTX_NEGATIVE,
+    SEED: resolveSeed(body.seed),
+    WIDTH: plan.width,
+    HEIGHT: plan.height,
+    DURATION: plan.durationSec,
+    IMAGE: imageBasename(body.startImage),
+    PREFIX: `studio/video-ltx-c${body.ltxChunkIndex ?? 0}`,
+    UPSAMPLE: body.upsample !== false,
+  });
+}
 
-  const plan = planWanVideo(bodyForPlan);
+/**
+ * Wan 2.2 I2V MoE: high noise (0→2) + low noise (2→4), lightx2v 4 kroki, CFG 1.
+ * Odcinek > 0 pomija pierwszą klatkę (duplikat ostatniej z poprzedniego);
+ * ltxSaveTail zapisuje ostatnią klatkę jako start następnego odcinka.
+ */
+function buildWanVideoWorkflow(body: GenerateBody): WorkflowGraph {
+  const graph = asGraph(txt2videoWanTemplate);
+  const seed = resolveSeed(body.seed);
+  const plan = planWanVideo({ ...body, ...orientedSize("wan", body) });
   const chunkLength =
     body.ltxChunkLength != null
       ? snapWanLength(body.ltxChunkLength)
       : plan.chunkPlan && !plan.chunkPlan.chunked
         ? plan.chunkPlan.chunks[0]!.length
         : snapWanLength(plan.frames);
-
-  const unet = resolveWanUnet({
-    model: bodyForPlan.model,
-    width: plan.width,
-    height: plan.height,
-  });
-
   const chunkIdx = body.ltxChunkIndex ?? 0;
-  const prefix = `studio/video-wan-c${chunkIdx}`;
 
-  graph["37"].inputs.unet_name = unet;
-  graph["37"].inputs.weight_dtype = "default";
+  graph["37"].inputs.unet_name = WAN22_I2V_HIGH_NOISE_FP8;
+  graph["57"].inputs.unet_name = WAN22_I2V_LOW_NOISE_FP8;
+  graph["55"].inputs.lora_name = WAN22_LIGHTX2V_LORA_HIGH;
+  graph["58"].inputs.lora_name = WAN22_LIGHTX2V_LORA_LOW;
+  graph["55"].inputs.strength_model = WAN22_FAST_LORA_STRENGTH;
+  graph["58"].inputs.strength_model = WAN22_FAST_LORA_STRENGTH;
+  graph["54"].inputs.shift = WAN22_FAST_SHIFT;
+  graph["60"].inputs.shift = WAN22_FAST_SHIFT;
   graph["38"].inputs.clip_name = DEFAULT_WAN_CLIP;
-  graph["38"].inputs.type = "wan";
   graph["39"].inputs.vae_name = DEFAULT_WAN_VAE;
-  graph["49"].inputs.clip_name = DEFAULT_WAN_CLIP_VISION;
   graph["52"].inputs.image = imageBasename(body.startImage);
   graph["6"].inputs.text =
     body.prompt?.trim() ||
     "best quality, photorealistic motion, detailed, cinematic, static camera, medium shot";
-  graph["7"].inputs.text =
-    body.negativePrompt?.trim() || DEFAULT_WAN_NEGATIVE;
+  graph["7"].inputs.text = body.negativePrompt?.trim() || DEFAULT_WAN_NEGATIVE;
   graph["50"].inputs.width = plan.width;
   graph["50"].inputs.height = plan.height;
   graph["50"].inputs.length = chunkLength;
-  graph["3"].inputs.seed = seed;
 
-  let steps =
-    body.steps ??
-    preset?.steps ??
-    (wantDistill ? WAN_DISTILL_STEPS : WAN_FAST_NO_LORA_STEPS);
-  let cfg =
-    body.cfg ??
-    preset?.cfg ??
-    (wantDistill ? WAN_DISTILL_CFG : WAN_FAST_NO_LORA_CFG);
-  let samplerName =
-    preset?.samplerName ??
-    (wantDistill ? WAN_DISTILL_SAMPLER : WAN_FAST_NO_LORA_SAMPLER);
-  let scheduler =
-    preset?.scheduler ??
-    (wantDistill ? WAN_DISTILL_SCHEDULER : WAN_FAST_NO_LORA_SCHEDULER);
-
-  let usedWan22Moe = false;
-
-  if (wantDistill) {
-    // Wan 2.2 MoE opt-in only (WAN22_MOE_ENABLE) — default Fast = Wan 2.1
-    let w22: Wan22Detect | null = null;
-    try {
-      w22 = await detectWan22Availability();
-    } catch {
-      w22 = null;
-    }
-
-    const moeOptIn = isWan22FastMoeEnabled();
-    if (
-      moeOptIn &&
-      w22?.fastMoeReady &&
-      w22.highNoise &&
-      w22.lowNoise
-    ) {
-      // MoE wymaga KSamplerAdvanced — gdy Legion object_info go nie ma,
-      // spadamy na Wan 2.1 Fast z jasnym komunikatem (nie SVD nonsense).
-      let moeNodeOk = false;
-      try {
-        moeNodeOk = await comfyHasNodeClass(WAN22_MOE_REQUIRED_NODE);
-      } catch {
-        moeNodeOk = false;
-      }
-      if (!moeNodeOk) {
-        if (chunkIdx === 0) {
-          warnings.push(
-            `Wan 2.2 MoE niedostępne — brak node’a ${WAN22_MOE_REQUIRED_NODE} w Comfy object_info. Fast = Wan 2.1 + lightx2v (gdy LoRA jest). Zaktualizuj ComfyUI na Legionie.`
-          );
-        }
-      } else {
-        const sage = await resolveWanSageAttentionNode();
-        applyWan22FastMoeGraph(graph, {
-          highNoise: w22.highNoise,
-          lowNoise: w22.lowNoise,
-          loraHigh: w22.loraHigh,
-          loraLow: w22.loraLow,
-          seed,
-          sage: sage.available,
-        });
-        usedWan22Moe = true;
-        steps = WAN22_FAST_STEPS;
-        cfg = WAN22_FAST_CFG;
-        samplerName = WAN22_FAST_SAMPLER;
-        scheduler = WAN22_FAST_SCHEDULER;
-        if (chunkIdx === 0) {
-          warnings.push(w22.note);
-        }
-      }
-    } else if (chunkIdx === 0 && !moeOptIn) {
-      // Always tell UI Fast prefers 2.1 while MoE unstable on RTX 5080
-      warnings.push(WAN22_MOE_UNSTABLE_NOTE);
-    }
-    if (!usedWan22Moe) {
-      const distill = await resolveWanDistillLora();
-      if (distill.attach && distill.loraName) {
-        spliceWanDistillLora(graph, distill.loraName);
-        // LoRA aktywna: twardy lock — API/UI nie nadpiszą cfg=6 ani steps poza 4–8
-        steps = clampWanDistillSteps(body.steps ?? WAN_DISTILL_STEPS);
-        cfg = WAN_DISTILL_CFG;
-        samplerName = WAN_DISTILL_SAMPLER;
-        scheduler = WAN_DISTILL_SCHEDULER;
-      } else {
-        if (distill.warning) warnings.push(distill.warning);
-        // Graceful: bez LoRA — klasyczny Fast (ignoruj distill steps/CFG z UI)
-        steps = WAN_FAST_NO_LORA_STEPS;
-        cfg = WAN_FAST_NO_LORA_CFG;
-        samplerName = WAN_FAST_NO_LORA_SAMPLER;
-        scheduler = WAN_FAST_NO_LORA_SCHEDULER;
-      }
-      // Fast 2.1: Patch Sage Attention KJ gdy dostępny (nie CLI --use-sage-attention)
-      const sage = await resolveWanSageAttentionNode();
-      if (sage.available) {
-        spliceWanSageAttention(graph);
-      }
-      if (chunkIdx === 0 && w22?.available && w22.usingFallback21) {
-        warnings.push(w22.note);
-      }
-    }
-  } else {
-    steps = body.steps ?? preset?.steps ?? 18;
-    cfg = body.cfg ?? preset?.cfg ?? 6;
-    samplerName = preset?.samplerName ?? "uni_pc";
-    scheduler = preset?.scheduler ?? "simple";
+  const stages = [
+    ["3", 0, WAN22_FAST_HIGH_END_STEP, "enable", "enable"],
+    ["61", WAN22_FAST_HIGH_END_STEP, WAN22_FAST_LOW_END_STEP, "disable", "disable"],
+  ] as const;
+  for (const [id, start, end, addNoise, leftover] of stages) {
+    Object.assign(graph[id].inputs, {
+      noise_seed: seed,
+      steps: WAN22_FAST_STEPS,
+      cfg: WAN22_FAST_CFG,
+      sampler_name: WAN22_FAST_SAMPLER,
+      scheduler: WAN22_FAST_SCHEDULER,
+      start_at_step: start,
+      end_at_step: end,
+      add_noise: addNoise,
+      return_with_leftover_noise: leftover,
+    });
   }
 
-  if (!usedWan22Moe) {
-    graph["3"].inputs.steps = steps;
-    graph["3"].inputs.cfg = cfg;
-    graph["3"].inputs.sampler_name = samplerName;
-    graph["3"].inputs.scheduler = scheduler;
-  }
   graph["21"].inputs.frame_rate = plan.fps;
-  graph["21"].inputs.filename_prefix = prefix;
+  graph["21"].inputs.filename_prefix = `studio/video-wan-c${chunkIdx}`;
 
-  let imageSourceForTail: string = "8";
-  if (body.faceRestore) {
-    spliceFaceRestore(graph, "8", "21", body.faceRestoreFidelity);
-    imageSourceForTail = "91";
-  }
-
-  // Chunk >0: drop overlapping start frame in Comfy (ImageFromBatch index 1)
-  // zanim VHS — ffmpeg stitch może wtedy -c copy bez trim/re-encode.
-  // length must be >=1 (Comfy rejects length=-1 / “rest of batch”).
   if (chunkIdx > 0) {
     spliceSkipOverlapFrames(graph, "21", chunkLength, WAN_CHUNK_OVERLAP);
   }
@@ -849,7 +612,7 @@ async function buildWanVideoWorkflow(body: GenerateBody): Promise<{
     graph["22"] = {
       class_type: "ImageFromBatch",
       inputs: {
-        image: [imageSourceForTail, 0],
+        image: ["8", 0],
         batch_index: Math.max(0, chunkLength - 1),
         length: 1,
       },
@@ -863,313 +626,13 @@ async function buildWanVideoWorkflow(body: GenerateBody): Promise<{
     };
   }
 
-  return { workflow: graph, warnings };
-}
-
-/**
- * Wan 2.2 Fast MoE — dual UNET (high/low) + optional lightx2v LoRAs +
- * optional Sage KJ → ModelSamplingSD3(shift=5) + 2× KSamplerAdvanced.
- * High: steps 0→2 of 4, leftover noise. Low: 2→4, no add noise.
- * Chain order matches Comfy-Org / PainterI2V lightx2v: LoRA → Sage → SD3.
- * VAEDecode czyta z low sampler (61).
- */
-export function applyWan22FastMoeGraph(
-  graph: WorkflowGraph,
-  opts: {
-    highNoise: string;
-    lowNoise: string;
-    loraHigh: string | null;
-    loraLow: string | null;
-    seed: number;
-    sage: boolean;
-  }
-): void {
-  graph["37"] = {
-    class_type: "UNETLoader",
-    inputs: {
-      unet_name: opts.highNoise,
-      weight_dtype: "default",
-    },
-  };
-  graph["57"] = {
-    class_type: "UNETLoader",
-    inputs: {
-      unet_name: opts.lowNoise,
-      weight_dtype: "default",
-    },
-  };
-
-  let highModel: [string, number] = ["37", 0];
-  let lowModel: [string, number] = ["57", 0];
-
-  if (opts.loraHigh && opts.loraLow) {
-    graph["55"] = {
-      class_type: "LoraLoaderModelOnly",
-      inputs: {
-        model: highModel,
-        lora_name: opts.loraHigh,
-        strength_model: WAN22_FAST_LORA_STRENGTH,
-      },
-    };
-    graph["58"] = {
-      class_type: "LoraLoaderModelOnly",
-      inputs: {
-        model: lowModel,
-        lora_name: opts.loraLow,
-        strength_model: WAN22_FAST_LORA_STRENGTH,
-      },
-    };
-    highModel = ["55", 0];
-    lowModel = ["58", 0];
-  } else {
-    delete graph["55"];
-    delete graph["58"];
-  }
-
-  // Sage before ModelSamplingSD3 (Comfy-Org / PainterI2V lightx2v order)
-  if (opts.sage) {
-    graph["56"] = {
-      class_type: WAN_SAGE_NODE_CLASS,
-      inputs: {
-        model: highModel,
-        sage_attention: WAN_SAGE_ATTENTION_MODE,
-        allow_compile: false,
-      },
-    };
-    graph["59"] = {
-      class_type: WAN_SAGE_NODE_CLASS,
-      inputs: {
-        model: lowModel,
-        sage_attention: WAN_SAGE_ATTENTION_MODE,
-        allow_compile: false,
-      },
-    };
-    highModel = ["56", 0];
-    lowModel = ["59", 0];
-  } else {
-    delete graph["56"];
-    delete graph["59"];
-  }
-
-  graph["54"] = {
-    class_type: "ModelSamplingSD3",
-    inputs: {
-      model: highModel,
-      shift: WAN22_FAST_SHIFT,
-    },
-  };
-  graph["60"] = {
-    class_type: "ModelSamplingSD3",
-    inputs: {
-      model: lowModel,
-      shift: WAN22_FAST_SHIFT,
-    },
-  };
-  highModel = ["54", 0];
-  lowModel = ["60", 0];
-
-  graph["3"] = {
-    class_type: "KSamplerAdvanced",
-    inputs: {
-      add_noise: "enable",
-      noise_seed: opts.seed,
-      steps: WAN22_FAST_STEPS,
-      cfg: WAN22_FAST_CFG,
-      sampler_name: WAN22_FAST_SAMPLER,
-      scheduler: WAN22_FAST_SCHEDULER,
-      start_at_step: 0,
-      end_at_step: WAN22_FAST_HIGH_END_STEP,
-      return_with_leftover_noise: "enable",
-      model: highModel,
-      positive: ["50", 0],
-      negative: ["50", 1],
-      latent_image: ["50", 2],
-    },
-  };
-
-  graph["61"] = {
-    class_type: "KSamplerAdvanced",
-    inputs: {
-      add_noise: "disable",
-      noise_seed: opts.seed,
-      steps: WAN22_FAST_STEPS,
-      cfg: WAN22_FAST_CFG,
-      sampler_name: WAN22_FAST_SAMPLER,
-      scheduler: WAN22_FAST_SCHEDULER,
-      start_at_step: WAN22_FAST_HIGH_END_STEP,
-      end_at_step: WAN22_FAST_LOW_END_STEP,
-      return_with_leftover_noise: "disable",
-      model: lowModel,
-      positive: ["50", 0],
-      negative: ["50", 1],
-      latent_image: ["3", 0],
-    },
-  };
-
-  if (graph["8"]) {
-    graph["8"].inputs.samples = ["61", 0];
-  }
-}
-
-/** UNET (37) → LoraLoaderModelOnly (55) → ModelSamplingSD3 (54). */
-function spliceWanDistillLora(
-  graph: WorkflowGraph,
-  loraName: string
-): void {
-  graph["55"] = {
-    class_type: "LoraLoaderModelOnly",
-    inputs: {
-      model: ["37", 0],
-      lora_name: loraName,
-      strength_model: WAN_DISTILL_STRENGTH,
-    },
-  };
-  if (graph["54"]) {
-    graph["54"].inputs.model = ["55", 0];
-  }
-}
-
-/**
- * ModelSamplingSD3 (54) → PathchSageAttentionKJ (56) → KSampler (3).
- * Mode: sageattn_qk_int8_pv_fp16_cuda (preferowane vs CLI / triton).
- */
-function spliceWanSageAttention(graph: WorkflowGraph): void {
-  if (!graph["54"] || !graph["3"]) return;
-  graph["56"] = {
-    class_type: WAN_SAGE_NODE_CLASS,
-    inputs: {
-      model: ["54", 0],
-      sage_attention: WAN_SAGE_ATTENTION_MODE,
-      allow_compile: false,
-    },
-  };
-  graph["3"].inputs.model = ["56", 0];
-}
-
-/**
- * LTXV 2B I2V — CheckpointLoaderSimple + CLIPLoader(type=ltxv) + LTXVImgToVideo
- * + SamplerCustom + VHS. Opcjonalnie CodeFormer; opcjonalnie zapis last-frame (chunk continue).
- */
-function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
-  const graph = asGraph(txt2videoLtxTemplate);
-  const seed =
-    body.seed === undefined || body.seed < 0
-      ? Math.floor(Math.random() * 2_147_483_647)
-      : body.seed;
-
-  const plan = planLtxVideo(body);
-  const chunkLength =
-    body.ltxChunkLength != null
-      ? snapLtxLength(body.ltxChunkLength)
-      : plan.chunkPlan && !plan.chunkPlan.chunked
-        ? plan.chunkPlan.chunks[0]!.length
-        : snapLtxLength(plan.frames);
-
-  const ckpt =
-    body.model?.trim() &&
-    !body.model.toLowerCase().includes("svd") &&
-    !body.model.toLowerCase().includes("wan")
-      ? body.model.trim()
-      : DEFAULT_LTX_CHECKPOINT;
-
-  const chunkIdx = body.ltxChunkIndex ?? 0;
-  const prefix = `studio/video-ltx-c${chunkIdx}`;
-
-  graph["10"].inputs.ckpt_name = ckpt;
-  graph["11"].inputs.clip_name = DEFAULT_LTX_CLIP;
-  graph["11"].inputs.type = "ltxv";
-  graph["12"].inputs.image = imageBasename(body.startImage);
-  graph["13"].inputs.text =
-    body.prompt?.trim() ||
-    "best quality, cinematic motion, detailed, smooth camera";
-  graph["14"].inputs.text =
-    body.negativePrompt?.trim() ||
-    "low quality, worst quality, deformed, distorted, motion smear, bad anatomy";
-  graph["15"].inputs.width = plan.width;
-  graph["15"].inputs.height = plan.height;
-  graph["15"].inputs.length = chunkLength;
-  graph["15"].inputs.strength = 1;
-  graph["16"].inputs.frame_rate = plan.fps;
-  graph["17"].inputs.steps = body.steps ?? 20;
-  graph["19"].inputs.noise_seed = seed;
-  graph["19"].inputs.cfg = body.cfg ?? 3;
-  graph["21"].inputs.frame_rate = plan.fps;
-  graph["21"].inputs.filename_prefix = prefix;
-
-  let imageSourceForTail: string = "20";
-  if (body.faceRestore) {
-    spliceFaceRestore(graph, "20", "21", body.faceRestoreFidelity);
-    imageSourceForTail = "91";
-  }
-
-  // Chunk >0: drop overlapping start frame przed VHS (jak Wan)
-  if (chunkIdx > 0) {
-    spliceSkipOverlapFrames(graph, "21", chunkLength, LTX_CHUNK_OVERLAP);
-  }
-
-  // Ostatnia klatka → input kolejnego chunka (Legion: last-frame continue)
-  if (body.ltxSaveTail) {
-    graph["22"] = {
-      class_type: "ImageFromBatch",
-      inputs: {
-        image: [imageSourceForTail, 0],
-        batch_index: Math.max(0, chunkLength - 1),
-        length: 1,
-      },
-    };
-    graph["23"] = {
-      class_type: "SaveImage",
-      inputs: {
-        images: ["22", 0],
-        filename_prefix: `studio/ltx-tail-c${chunkIdx}`,
-      },
-    };
-  }
-
   return graph;
 }
 
 /**
- * Wstawia FaceRestoreModelLoader + FaceRestoreCFWithModel między decode a VHS.
- * decodeNodeId = VAEDecode; combineNodeId = VHS_VideoCombine (pole images).
- */
-function spliceFaceRestore(
-  graph: WorkflowGraph,
-  decodeNodeId: string,
-  combineNodeId: string,
-  fidelity?: number
-): void {
-  const codeformerFidelity =
-    typeof fidelity === "number" && Number.isFinite(fidelity)
-      ? Math.min(1, Math.max(0, fidelity))
-      : 0.5;
-  graph["90"] = {
-    class_type: "FaceRestoreModelLoader",
-    inputs: {
-      model_name: DEFAULT_CODEFORMER,
-    },
-  };
-  graph["91"] = {
-    class_type: "FaceRestoreCFWithModel",
-    inputs: {
-      facerestore_model: ["90", 0],
-      image: [decodeNodeId, 0],
-      facedetection: "retinaface_resnet50",
-      codeformer_fidelity: codeformerFidelity,
-    },
-  };
-  if (graph[combineNodeId]) {
-    graph[combineNodeId].inputs.images = ["91", 0];
-  }
-}
-
-/**
- * Chunk continue: pomiń pierwsze `overlap` klatek (duplikat last-frame z cN-1)
- * przed VHS_VideoCombine — unikamy ffmpeg trim + re-encode przy stitch.
- * Tail (SaveImage last frame) nadal bierze z pełnego batcha decode/face.
- *
- * Comfy core ImageFromBatch: length min=1 — never pass -1 (“rest of batch”).
- * When batchLength - overlap < 1 (single-frame edge), skip the splice.
+ * Kolejny odcinek: pomiń pierwsze `overlap` klatek (duplikat ostatniej klatki
+ * poprzedniego) przed VHS_VideoCombine — sklejanie idzie wtedy bez przycinania.
+ * Comfy ImageFromBatch: length min=1, więc przy zbyt krótkim batchu nic nie wstawiamy.
  */
 export function spliceSkipOverlapFrames(
   graph: WorkflowGraph,
@@ -1182,7 +645,6 @@ export function spliceSkipOverlapFrames(
   if (!combine?.inputs?.images) return;
   const keep = Math.floor(batchLength) - Math.floor(overlap);
   if (!Number.isFinite(keep) || keep < 1) {
-    // Single-frame / empty after trim — leave full batch wired to VHS
     delete graph["24"];
     return;
   }
@@ -1198,7 +660,7 @@ export function spliceSkipOverlapFrames(
   combine.inputs.images = ["24", 0];
 }
 
-/** Collect ImageFromBatch length inputs (for smoke / CI asserts). */
+/** Długości ImageFromBatch w grafie (do testów smoke). */
 export function imageFromBatchLengths(graph: WorkflowGraph): number[] {
   const out: number[] = [];
   for (const node of Object.values(graph)) {

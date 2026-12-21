@@ -1,12 +1,12 @@
 /**
- * Presety formatu w panelu Obraz (Flux.2 i SDXL).
+ * Presety formatu w panelu Obraz (FLUX 3, MOSS-Image, Flux.2).
  *
  * Szerokość i wysokość w formularzu idą krokiem 64. To wielokrotność kroku
- * EmptyFlux2LatentImage (16) i EmptyLatentImage SDXL (8), w zakresie schematu
+ * EmptyFlux2LatentImage (16), którego używają wszystkie trzy modele, w zakresie schematu
  * 256–2048, więc graf tych rozmiarów nie odrzuca.
  *
  * 1344×768 i 768×1344 to bucket ~1 MP dla 16:9 i 9:16 przy tym kroku
- * (ten sam, co SDXL i Comfy ResolutionSelector przy multiple=64).
+ * (ten sam, co Comfy ResolutionSelector przy multiple=64).
  * Osobnego Story/Reel nie ma: w tym panelu to ten sam pion 9:16.
  * 1080×1920 nie wchodzi — 1080 nie dzieli się przez 16 ani przez 64.
  */
@@ -72,7 +72,7 @@ export function getImageFormatPreset(
   return preset;
 }
 
-/** Czy wymiar przejdzie input (krok 64) oraz latent Flux.2 i SDXL. */
+/** Czy wymiar przejdzie input (krok 64) oraz latent EmptyFlux2LatentImage. */
 export function isAcceptedImageDimension(value: number): boolean {
   return (
     Number.isInteger(value) &&

@@ -36,7 +36,7 @@ export function normalizeComfyMediaRef(
     sub = "studio";
   }
 
-  // Flux/SDXL SaveImage: studio/txt2img… — gdy ktoś poda sam basename bez sub
+  // SaveImage obrazów: studio/txt2img-<silnik>… — gdy ktoś poda sam basename bez sub
   if (
     !sub &&
     /\.(png|jpe?g|webp|gif)$/i.test(file) &&
