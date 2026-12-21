@@ -32,8 +32,6 @@ function comfyFoldersForSubdir(subdir: string): string[] {
       return ["controlnet"];
     case "clip_vision":
       return ["clip_vision"];
-    case "facerestore_models":
-      return ["facerestore_models"];
     default:
       return [subdir];
   }
