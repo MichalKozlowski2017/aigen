@@ -1,7 +1,7 @@
 /**
  * PL → EN + lekki boost zależny od silnika.
  * FLUX 3 i LTX-2.5 rozpisują prompt same (upsampler w ComfyUI) — dostają tylko tłumaczenie.
- * MOSS / Flux.2: dopisek jakości. Wan 2.2 i MiniMax: guard kamery + negatyw Wan.
+ * MOSS / Flux.2: dopisek jakości. Wan 2.2: guard kamery + negatyw Wan.
  * Bez płatnego klucza: MyMemory (public). Opcjonalnie LibreTranslate (self-host)
  * lub OpenAI, gdy jest OPENAI_API_KEY. Translate fail → oryginał + warning.
  * Wideo: guard static camera / medium shot + negatyw (hands / zoom / shake).
@@ -362,7 +362,7 @@ export type PreparePromptInput = {
   negativePrompt?: string;
   kind?: PromptBoostKind;
   /**
-   * Silnik docelowy: obraz (flux3 | moss | flux2) albo wideo (ltx | wan | id MiniMax).
+   * Silnik docelowy: obraz (flux3 | moss | flux2) albo wideo (ltx | wan).
    * Brak = zachowanie jak dla MOSS / Wan.
    */
   engine?: string;

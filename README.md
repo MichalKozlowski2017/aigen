@@ -13,7 +13,6 @@ Szczegółowa konfiguracja: [docs/studio-setup.md](docs/studio-setup.md).
 | Obraz | **Flux.2 Dev** | Najwolniejszy (ok. 1 min). Licencja tylko do użytku niekomercyjnego |
 | Wideo | **LTX-2.5** (domyślny) | Obraz → wideo **z dźwiękiem**, 24 fps, 1–10 s jednym przejściem, rozmiar co 64 px |
 | Wideo | **Wan 2.2** | MoE (high + low noise) + lightx2v 4 kroki, 16 fps, 832×480. Dłuższe filmy w odcinkach po 81 klatek, opcjonalnie RealESRGAN ×2 i RIFE |
-| Wideo | **MiniMax H3** | Chmura, klucz `MINIMAX_API_KEY`, bez ComfyUI |
 
 ## Wymagania
 
@@ -53,7 +52,6 @@ Panel dokleja ścieżkę z `COMFYUI_URL` do każdego wywołania (HTTP i WebSocke
 | `STUDIO_FLUX_UNET` / `_CLIP` / `_VAE` / `_WEIGHT_DTYPE` | Opcjonalne nazwy plików Flux.2 Dev |
 | `COMFYUI_MODELS_DIR` | **Tylko panel na maszynie z Comfy**: skan dysku i przycisk Pobierz |
 | `COMFYUI_OUTPUT_DIR` | **Tylko panel na maszynie z Comfy**: skan galerii z dysku |
-| `MINIMAX_API_KEY` | Klucz **pay-as-you-go** MiniMax dla silników H3. Nie klucz subskrypcji i nie pakiet Hailuo. LTX i Wan go nie używają |
 | `PIPELINE_LEGION_WORKER` | **Zostaw wyłączone.** Tryb eksperymentalny; `aigen-queue-worker.py` na Legionie działa bez tej flagi |
 
 ## Skrypty

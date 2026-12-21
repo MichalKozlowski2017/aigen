@@ -30,13 +30,15 @@ export const generateBodySchema = z.object({
    * i LTX-2.5 (Gemma 4 E2B). Domyślnie włączone.
    */
   upsample: z.boolean().optional().default(true),
-  /** Silnik wideo: ltx | wan albo opcja MiniMax (model + rozdzielczość, pay-as-you-go). */
-  videoEngine: z.enum(VIDEO_ENGINE_IDS).optional(),
   /**
-   * Bajty obrazu startowego (data URI) dla MiniMax, gdy Comfy jest offline.
-   * Nie wysyłaj tego pola dla LTX / Wan.
+   * Silnik wideo: ltx | wan. Nieznana wartość (np. dawny silnik zapisany w przeglądarce)
+   * jest pomijana, wtedy obowiązuje domyślny LTX-2.5.
    */
-  startImageDataUrl: z.string().max(8_000_000).optional(),
+  videoEngine: z.preprocess(
+    (value) =>
+      (VIDEO_ENGINE_IDS as readonly unknown[]).includes(value) ? value : undefined,
+    z.enum(VIDEO_ENGINE_IDS).optional()
+  ),
   /** Po stitch: Comfy RIFE 16→24 (graceful jeśli node brak) */
   postRife: z.boolean().optional().default(false),
   /** Po stitch: RealESRGAN / upscale 2× (graceful) */

@@ -1,4 +1,4 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { requireStudioApiAuth } from "@/lib/studio/api-auth";
 import { checkComfyHealth, enqueuePrompt } from "@/lib/studio/comfy-client";
 import {
@@ -6,23 +6,12 @@ import {
   formatFriendlyErrorLines,
 } from "@/lib/studio/comfy-errors";
 import { ensureStartImageInComfyInput } from "@/lib/studio/ensure-start-image";
-import {
-  MinimaxConfigError,
-  MinimaxRequestError,
-  pollMinimaxUntilSaved,
-  startMinimaxVideo,
-} from "@/lib/studio/minimax-video";
 import { preparePromptForModel } from "@/lib/studio/prompt-boost";
 import { resolveImageEngine } from "@/lib/studio/image-engines";
 import { generateBodySchema } from "@/lib/studio/schemas";
-import {
-  buildWorkflow,
-  planVideo,
-  videoEngineSkipsComfyHealth,
-} from "@/lib/studio/workflow-builder";
+import { buildWorkflow, planVideo } from "@/lib/studio/workflow-builder";
 
 export const dynamic = "force-dynamic";
-/** MiniMax: create jest szybki; after() odpytuje jeszcze kilka minut. */
 export const maxDuration = 300;
 
 export async function POST(request: Request) {
@@ -38,76 +27,28 @@ export async function POST(request: Request) {
     );
   }
 
-  const cloudVideo =
-    parsed.data.kind === "video" &&
-    videoEngineSkipsComfyHealth(parsed.data.videoEngine);
-
-  if (!cloudVideo) {
-    const health = await checkComfyHealth();
-    if (!health.online) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "ComfyUI jest offline. Uruchom silnik lokalnie i sprawdź COMFYUI_URL.",
-          health,
-        },
-        { status: 503 }
-      );
-    }
-  }
-
-  if (
-    parsed.data.kind === "video" &&
-    !parsed.data.startImage?.trim() &&
-    !parsed.data.startImageDataUrl?.trim()
-  ) {
+  const health = await checkComfyHealth();
+  if (!health.online) {
     return NextResponse.json(
       {
         ok: false,
-        error: cloudVideo
-          ? "MiniMax wymaga obrazu startowego (image-to-video)."
-          : "Workflow wideo wymaga obrazu startowego — wgraj plik powyżej promptu albo podaj nazwę w Comfy input.",
+        error:
+          "ComfyUI jest offline. Uruchom silnik lokalnie i sprawdź COMFYUI_URL.",
+        health,
       },
-      { status: 400 }
+      { status: 503 }
     );
   }
 
-  if (cloudVideo) {
-    try {
-      const started = await startMinimaxVideo(parsed.data);
-      after(async () => {
-        await pollMinimaxUntilSaved(started.taskId);
-      });
-      return NextResponse.json({
-        ok: true,
-        promptId: started.promptId,
-        template: started.template,
-        engine: started.engine,
-        kind: started.kind,
-        model: started.model,
-        resolution: started.resolution,
-        durationSec: started.durationSec,
-        estimatedUsd: started.estimatedUsd,
-        modelPrompt: started.modelPrompt,
-        modelNegative: started.modelNegative,
-        promptBoost: started.promptBoost,
-        videoPlan: planVideo({
-          videoEngine: started.engine,
-          durationSec: started.durationSec,
-        }),
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "MiniMax nieudane";
-      const status =
-        err instanceof MinimaxConfigError
-          ? 503
-          : err instanceof MinimaxRequestError
-            ? 502
-            : 500;
-      return NextResponse.json({ ok: false, error: message }, { status });
-    }
+  if (parsed.data.kind === "video" && !parsed.data.startImage?.trim()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Workflow wideo wymaga obrazu startowego — wgraj plik powyżej promptu albo podaj nazwę w Comfy input.",
+      },
+      { status: 400 }
+    );
   }
 
   try {
