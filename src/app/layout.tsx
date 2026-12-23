@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { studioDisplay, studioMono, studioSans } from "@/components/studio/studio-fonts";
 import { ThemeScript } from "@/components/studio/theme-script";
+import "./fonts/fonts.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default function RootLayout({
   return (
     <html
       lang="pl"
-      className={`${studioDisplay.variable} ${studioSans.variable} ${studioMono.variable} h-full antialiased`}
+      className="h-full antialiased"
       suppressHydrationWarning
     >
       <body className="min-h-full bg-bg text-ink">
