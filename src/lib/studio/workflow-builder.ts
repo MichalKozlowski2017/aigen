@@ -188,7 +188,7 @@ export async function buildWorkflow(
     }
     return {
       workflow: buildLtxVideoWorkflow(body),
-      template: "img2video-ltx25",
+      template: body.startImage?.trim() ? "img2video-ltx25" : "txt2video-ltx25",
       engine: "ltx",
     };
   }
@@ -460,7 +460,8 @@ function orientedSize(
 }
 
 /**
- * LTX-2.5 I2V z dźwiękiem (oficjalny szablon video_ltx2_5_i2v):
+ * LTX-2.5 z dźwiękiem (oficjalny szablon video_ltx2_5_i2v), z obrazu startowego
+ * albo z samego opisu, gdy obrazu nie ma:
  * dwa etapy próbkowania (połowa rozdzielczości → upscaler latentu ×2),
  * Gemma 4 12B jako tekst, opcjonalnie rozpisanie promptu przez Gemma 4 E2B.
  * Wyjście: SaveVideo (mp4 z audio) jako studio/video-ltx-c0.
@@ -470,7 +471,8 @@ function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
     ...orientedSize("ltx", body),
     durationSec: body.durationSec,
   });
-  return fillTemplate(img2videoLtx25Template, {
+  const startImage = body.startImage?.trim();
+  const graph = fillTemplate(img2videoLtx25Template, {
     PROMPT:
       body.prompt?.trim() ||
       "cinematic motion, natural movement, detailed, realistic lighting",
@@ -479,10 +481,23 @@ function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
     WIDTH: plan.width,
     HEIGHT: plan.height,
     DURATION: plan.durationSec,
-    IMAGE: imageBasename(body.startImage),
+    IMAGE: startImage ? imageBasename(startImage) : "",
     PREFIX: `studio/video-ltx-c${body.ltxChunkIndex ?? 0}`,
     UPSAMPLE: body.upsample !== false,
   });
+  if (!startImage) removeLtxStartImage(graph);
+  return graph;
+}
+
+/** Tekst → wideo: te same wagi i etapy, ale latenty idą do próbkowania bez pierwszej klatki. */
+function removeLtxStartImage(graph: WorkflowGraph): void {
+  graph["398:377"].inputs.video_latent = ["398:356", 0];
+  graph["398:340"].inputs.video_latent = ["398:348", 0];
+  delete graph["398:380"].inputs.image;
+  // LoadImage, skalowanie, LTXVPreprocess, oba LTXVImgToVideoInplace i ich „bypass”
+  for (const id of ["395", "398:351", "398:350", "398:357", "398:349", "398:363"]) {
+    delete graph[id];
+  }
 }
 
 /**

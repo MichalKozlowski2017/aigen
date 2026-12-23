@@ -26,6 +26,8 @@ LTX-2.5, FLUX 3 i MOSS-Image korzystają z węzłów wbudowanych w ComfyUI 0.49.
 
 ### Obraz startowy wideo
 
+Dla LTX-2.5 opcjonalny (bez niego film powstaje z samego opisu), dla Wan 2.2 wymagany.
+
 - Upload z panelu **Wideo** (nad promptem → `/api/upload` → Comfy `input`) albo plik z galerii.
 - **iPhone:** panel normalizuje JPEG/PNG po stronie przeglądarki (obrót z EXIF, max ok. 2048 px). HEIC: próba dekodowania w Safari, przy błędzie zapisz jako JPEG. **ProRAW/DNG** nie są obsługiwane.
 
@@ -110,9 +112,10 @@ Nie commituj plików `.safetensors` / `.ckpt`.
 
 ### LTX-2.5
 
-- Obraz → wideo z dźwiękiem (`CreateVideo` + `SaveVideo`, mp4 z AAC).
+- Opis albo obraz → wideo z dźwiękiem (`CreateVideo` + `SaveVideo`, mp4 z AAC).
 - Rozmiar zaokrąglany do wielokrotności 64 px, max 1536. Czas w pełnych sekundach (1–10), 24 fps, liczba klatek = 24·s + 1.
 - Domyślny negatyw: `pc game, console game, video game, cartoon, childish, ugly`.
+- Bez obrazu startowego panel usuwa z grafu węzły obrazu (`removeLtxStartImage`) i film powstaje z samego opisu, na tych samych wagach.
 - Bez odcinków i bez sklejania – jedno zadanie Comfy.
 
 ### Wan 2.2

@@ -106,7 +106,7 @@
     "targetSubdir": "diffusion_models",
     "downloadUrl": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
     "sizeHint": "~20 GB",
-    "notes": "Domyślny silnik wideo: obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu. Na 16 GB z offloadem do RAM.",
+    "notes": "Domyślny silnik wideo: opis albo obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu. Na 16 GB z offloadem do RAM.",
     "vramHintGb": 16
   },
   {
@@ -128,7 +128,7 @@
     "targetSubdir": "text_encoders",
     "downloadUrl": "https://huggingface.co/Comfy-Org/gemma-4/resolve/main/text_encoders/gemma4_e2b_it_int8_convrot.safetensors",
     "sizeHint": "~4.8 GB",
-    "notes": "TextGenerateLTX2Prompt: dopisuje ruch, kamerę i dźwięk na podstawie obrazu startowego.",
+    "notes": "TextGenerateLTX2Prompt: dopisuje ruch, kamerę i dźwięk na podstawie opisu i obrazu startowego, jeśli jest.",
     "vramHintGb": 5
   },
   {

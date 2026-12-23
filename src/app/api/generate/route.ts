@@ -41,12 +41,17 @@ export async function POST(request: Request) {
     );
   }
 
-  if (parsed.data.kind === "video" && !parsed.data.startImage?.trim()) {
+  // LTX-2.5 robi film także z samego opisu, Wan 2.2 mamy tylko w wersji obraz → wideo.
+  if (
+    parsed.data.kind === "video" &&
+    !parsed.data.startImage?.trim() &&
+    planVideo(parsed.data).engine === "wan"
+  ) {
     return NextResponse.json(
       {
         ok: false,
         error:
-          "Workflow wideo wymaga obrazu startowego — wgraj plik powyżej promptu albo podaj nazwę w Comfy input.",
+          "Wan 2.2 potrzebuje obrazu startowego. Dodaj obraz albo wybierz LTX-2.5, który robi film z samego opisu.",
       },
       { status: 400 }
     );
