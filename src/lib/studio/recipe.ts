@@ -18,6 +18,7 @@ type RecipeSource = {
   kind: "image" | "video";
   prompt: string;
   negativePrompt?: string;
+  scenes?: string[];
   model?: string;
   videoEngine?: string;
   width?: number;
@@ -55,6 +56,7 @@ export function buildRecipe(body: RecipeSource, engine: string): Recipe {
           fps: body.fps,
           orientation: body.orientation,
           startImage: body.startImage,
+          ...(body.scenes?.length ? { scenes: body.scenes } : {}),
         }
       : {}),
   };
@@ -68,7 +70,10 @@ export function parseRecipe(raw: unknown): Recipe | null {
   const styles = Array.isArray(r.styles)
     ? r.styles.filter((s) => (PROMPT_STYLE_IDS as readonly unknown[]).includes(s))
     : [];
-  return { ...(r as Recipe), styles };
+  const scenes = Array.isArray(r.scenes)
+    ? r.scenes.filter((s) => typeof s === "string")
+    : undefined;
+  return { ...(r as Recipe), styles, scenes };
 }
 
 /** Wycina pełny obiekt JSON zaczynający się w `start` (nawiasy w napisach nie liczą się). */

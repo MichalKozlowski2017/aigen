@@ -107,7 +107,7 @@ Nie commituj plików `.safetensors` / `.ckpt`.
 | MOSS, 1024² | ok. 15–20 s | |
 | MOSS, 1536² | ok. 40 s | |
 | Flux.2 Dev, 1024² | ok. 1 min | |
-| LTX-2.5, 1152×768, 4–5 s | ok. 1–1,5 min | z dźwiękiem; 10 s ok. 2,5 min, 20 s ok. 5 min, 30 s (721 klatek) ok. 8 min, zawsze jednym przejściem (szczyt 15 GB VRAM) |
+| LTX-2.5, 1152×768, 4–5 s | ok. 1–1,5 min | z dźwiękiem; 10 s ok. 2,5 min, 20 s ok. 5 min, 30 s (721 klatek) ok. 8 min, jednym przejściem (szczyt 15 GB VRAM); 31–60 s to 2–3 sceny, które zleca i skleja `aigen-queue-worker.py` na Legionie (bez niego panel odmówi) |
 | Wan 2.2, 832×480, 81 klatek | ok. 1,5–2 min | dłuższe filmy w odcinkach po 81 klatek |
 
 ### LTX-2.5

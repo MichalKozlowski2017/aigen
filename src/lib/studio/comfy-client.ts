@@ -369,7 +369,8 @@ export function extractOutputs(entry: unknown): JobStatus["outputs"] {
           subfolder?: string;
           type?: string;
         };
-        if (rec.filename) {
+        // LoadVideo zgłasza jako wynik plik, który tylko wczytał.
+        if (rec.filename && rec.type !== "input") {
           // VHS: subfolder=studio jest wymagany dla /view
           list.push(
             normalizeComfyMediaRef(

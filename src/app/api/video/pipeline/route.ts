@@ -59,14 +59,7 @@ export async function POST(request: Request) {
   }
 
   const engine = parsed.data.videoEngine ?? "wan";
-  if (!isChunkedVideoEngine(engine)) {
-    return NextResponse.json(
-      { ok: false, error: "Pipeline tylko dla Wan 2.2 — LTX-2.5 robi całe wideo jednym zadaniem" },
-      { status: 400 }
-    );
-  }
-
-  if (!parsed.data.startImage?.trim()) {
+  if (isChunkedVideoEngine(engine) && !parsed.data.startImage?.trim()) {
     return NextResponse.json(
       {
         ok: false,
@@ -86,6 +79,18 @@ export async function POST(request: Request) {
         error:
           "Ten klip mieści się w jednym odcinku — użyj zwykłego /api/generate zamiast pipeline.",
         videoPlan: previewPlan,
+      },
+      { status: 400 }
+    );
+  }
+
+  const sceneCount = 1 + (parsed.data.scenes?.length ?? 0);
+  const wanted = previewPlan.chunkPlan?.chunkCount ?? 1;
+  if (engine === "ltx" && sceneCount !== wanted) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Ten film ma ${wanted} sceny, a opisów jest ${sceneCount}. Opisz każdą scenę osobno.`,
       },
       { status: 400 }
     );

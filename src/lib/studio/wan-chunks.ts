@@ -31,7 +31,7 @@ export type ChunkPlan = {
 export type WanChunkPlan = ChunkPlan;
 export type WanChunkSpec = ChunkSpec;
 
-/** Plan z jednym odcinkiem (LTX-2.5: całe wideo w jednym przejściu). */
+/** Plan z jednym odcinkiem (LTX-2.5 do 30 s). */
 export function singleChunkPlan(length: number, fps: number): ChunkPlan {
   return {
     chunks: [{ index: 0, length, uniqueFrames: length }],

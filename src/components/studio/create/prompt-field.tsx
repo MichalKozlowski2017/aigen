@@ -33,9 +33,20 @@ export function PromptField({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
-    el.style.height = `${Math.min(el.scrollHeight + 2, line * maxRows + 24)}px`;
+    let width = -1;
+    const fit = () => {
+      if (el.offsetWidth === width) return;
+      width = el.offsetWidth;
+      el.style.height = "auto";
+      // W zamkniętym arkuszu pole ma zerowe wymiary: zmierzymy je po otwarciu.
+      if (!width) return;
+      const line = parseFloat(getComputedStyle(el).lineHeight) || 22;
+      el.style.height = `${Math.min(el.scrollHeight + 2, line * maxRows + 24)}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [value, maxRows, ref]);
 
   return (

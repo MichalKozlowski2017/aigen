@@ -1,6 +1,7 @@
 /**
  * Serwerowa orkiestracja odcinków Wan 2.2: c0 → ostatnia klatka → c1… → ffmpeg stitch.
- * LTX-2.5 tu nie trafia (jedno przejście, dźwięk zostaje w pliku z ComfyUI).
+ * LTX-2.5 powyżej 30 s: panel zleca pierwszą scenę i zapisuje grafy następnych, a dalej film
+ * prowadzi i skleja wyłącznie worker na Legionie. Panel tylko czyta stan z Comfy input.
  * Stan: pamięć procesu + /tmp + durable JSON w Comfy input/ (przeżywa cold start Vercel).
  * GET /api/video/pipeline/[id] rehydrate z Comfy przy miss, potem tick (advance).
  */
@@ -24,12 +25,16 @@ import {
 import { ensureStartImageInComfyInput } from "./ensure-start-image";
 import { recordGalleryOutputs } from "./gallery-index";
 import { preparePromptForModel } from "./prompt-boost";
+import { loadMachineStats } from "./machine";
+import { buildRecipe } from "./recipe";
 import type { GenerateBody } from "./schemas";
+import type { Recipe } from "./types";
 import { pickChunkOutputs, type MediaRef } from "./video-outputs";
 import { runVideoPostProcess } from "./video-postprocess";
 import { stitchComfyClips } from "./video-stitch";
 import { applyVideoOrientationSize } from "./video-orientation";
 import {
+  buildLtxSceneWorkflows,
   buildWorkflow,
   isChunkedVideoEngine,
   planVideo,
@@ -49,7 +54,11 @@ export type VideoPipelineState = {
   status: VideoPipelineStatus;
   createdAt: number;
   updatedAt: number;
-  engine: "wan";
+  engine: VideoEngineId;
+  /** LTX-2.5: gotowe grafy scen, zlecane po kolei przez workera. */
+  graphs?: Record<string, unknown>[];
+  /** Trafia do metadanych sklejonego pliku. */
+  recipe?: Recipe;
   /** Parametry do buildWorkflow (po boost promptu). */
   body: GenerateBody;
   plan: ChunkPlan;
@@ -197,9 +206,13 @@ function isDurableCheckpoint(
   return false;
 }
 
-async function persist(state: VideoPipelineState): Promise<void> {
+async function persist(
+  state: VideoPipelineState,
+  options?: { durable?: boolean }
+): Promise<void> {
   const prev = store().get(state.id);
-  const checkpoint = isDurableCheckpoint(prev, state);
+  // Pamięć trzyma ten sam obiekt, więc zmiany w miejscu nie widać: wtedy trzeba durable.
+  const checkpoint = options?.durable || isDurableCheckpoint(prev, state);
   state.updatedAt = Date.now();
   store().set(state.id, state);
   try {
@@ -392,6 +405,41 @@ function mapChunkProgress(
 }
 
 /**
+ * Film LTX ze scen: stan z pliku, który zapisuje worker, i postęp bieżącej sceny z ComfyUI.
+ * Nic tu nie zapisujemy, żeby nie nadpisać tego, co worker zrobił w międzyczasie.
+ */
+async function readSceneFilm(cached: VideoPipelineState): Promise<VideoPipelineState> {
+  const state = (await loadFromComfy(cached.id)) ?? cached;
+  store().set(state.id, state);
+  if (state.status === "completed") return state;
+
+  if (state.status === "stitching") {
+    state.progress = emptyProgress({ stage: "stitch", phase: formatPolishPhase({ stage: "stitch" }) });
+    return state;
+  }
+  const job = state.currentPromptId
+    ? await getJobStatus(state.currentPromptId).catch(() => null)
+    : null;
+  if (state.status === "failed") {
+    const detail = job?.status === "failed" ? job.progress : null;
+    state.error =
+      detail?.errorMessage ?? state.error ?? "Scena się nie policzyła (szczegóły w logu workera)";
+    state.progress = emptyProgress({
+      percent: 100,
+      stage: "fail",
+      phase: formatPolishPhase({ stage: "fail" }),
+      errorMessage: state.error,
+      errorHint: detail?.errorHint,
+    });
+    return state;
+  }
+  if (job && job.status !== "completed" && job.status !== "failed") {
+    state.progress = mapChunkProgress(state, job);
+  }
+  return state;
+}
+
+/**
  * Jeden krok maszyny stanów. Bezpieczne do wołania z każdego polla / after().
  */
 export async function advancePipeline(
@@ -407,6 +455,7 @@ async function advancePipelineUnlocked(
   if (!state) {
     throw new Error(`Pipeline ${id} nie znaleziony`);
   }
+  if (state.engine === "ltx") return readSceneFilm(state);
   if (state.status === "completed" || state.status === "failed") {
     return state;
   }
@@ -737,9 +786,7 @@ export async function startVideoPipeline(
     throw new Error("Pipeline tylko dla kind=video");
   }
   const engine = (rawBody.videoEngine ?? "wan") as VideoEngineId;
-  if (!isChunkedVideoEngine(engine)) {
-    throw new Error("Pipeline tylko dla Wan 2.2 (LTX-2.5 idzie jednym zadaniem przez /api/generate)");
-  }
+  if (!isChunkedVideoEngine(engine)) return startSceneFilm(rawBody);
 
   const startImageRaw = rawBody.startImage?.trim();
   if (!startImageRaw) {
@@ -843,6 +890,88 @@ export async function startVideoPipeline(
   };
 }
 
+async function startSceneFilm(rawBody: GenerateBody): Promise<StartPipelineResult> {
+  // Odczyty laptopa zapisuje ten sam worker, więc ich brak znaczy, że nikt nie zleci drugiej sceny.
+  if (!(await loadMachineStats().catch(() => null))) {
+    throw new Error(
+      "Worker na laptopie nie działa, a to on łączy sceny. Uruchom go albo skróć film do 30 s."
+    );
+  }
+  const seed =
+    rawBody.seed != null && rawBody.seed >= 0
+      ? rawBody.seed
+      : Math.floor(Math.random() * 2_147_483_647);
+  const startImage = rawBody.startImage?.trim()
+    ? (await ensureStartImageInComfyInput(rawBody.startImage.trim(), rawBody.startImageSource ?? null))
+        .startImage
+    : undefined;
+  const boosts = await Promise.all(
+    [rawBody.prompt, ...(rawBody.scenes ?? [])].map((prompt) =>
+      preparePromptForModel({
+        prompt,
+        negativePrompt: rawBody.negativePrompt,
+        kind: "video",
+        engine: "ltx",
+        upsample: rawBody.upsample,
+      })
+    )
+  );
+  const prompts = boosts.map((b) => b.modelPrompt);
+  const body: GenerateBody = {
+    ...rawBody,
+    seed,
+    startImage,
+    startImageSource: undefined,
+    prompt: prompts[0]!,
+    negativePrompt: boosts[0]!.modelNegative,
+    videoEngine: "ltx",
+  };
+  const plan = planVideo(body).chunkPlan!;
+  const graphs = buildLtxSceneWorkflows(body, prompts);
+  const warnings = [...new Set(boosts.flatMap((b) => b.warnings))];
+
+  const state: VideoPipelineState = {
+    id: randomUUID(),
+    status: "queued",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    engine: "ltx",
+    graphs,
+    recipe: buildRecipe({ ...rawBody, seed, startImage }, "ltx"),
+    body,
+    plan,
+    chunkIndex: 0,
+    currentPromptId: null,
+    // Dopóki zlecamy pierwszą scenę, worker ma jej nie zlecać sam.
+    advancingUntil: Date.now() + 120_000,
+    clips: [],
+    cursorStart: startImage ?? "",
+    cursorSource: null,
+    outputs: [],
+    error: null,
+    progress: emptyProgress({ stage: "queued", phase: formatPolishPhase({ stage: "queued" }) }),
+    modelPrompt: prompts.join("\n\n"),
+    modelNegative: body.negativePrompt,
+    promptBoostWarnings: warnings,
+  };
+  await persist(state, { durable: true });
+  if (!state.durableSavedAt) {
+    throw new Error("Nie udało się zapisać planu filmu na laptopie. Spróbuj jeszcze raz.");
+  }
+  try {
+    const sent = await enqueuePrompt(graphs[0]!, body.clientId);
+    state.currentPromptId = sent.promptId;
+    state.advancingUntil = undefined;
+    await persist(state, { durable: true });
+  } catch (err) {
+    state.status = "failed";
+    state.error = err instanceof Error ? err.message : "Nie udało się zlecić pierwszej sceny";
+    await persist(state, { durable: true });
+    throw err;
+  }
+  return { pipeline: state, warnings };
+}
+
 /** Ostatni kick after() — unikaj multiplikacji pętli na każde poll GET. */
 const recentBgKicks = new Map<string, number>();
 
@@ -885,6 +1014,7 @@ export async function kickPipelineBackground(
       continue;
     }
     if (state.status === "completed" || state.status === "failed") break;
+    if (state.engine === "ltx") break; // sceny prowadzi worker
     // Comfy liczy — rzadziej odpytuj
     const wait =
       state.status === "running" || state.status === "queued" ? 8_000 : 2_000;
@@ -900,6 +1030,7 @@ export function pipelineToJobView(state: VideoPipelineState): {
   outputs: MediaRef[];
   progress: JobProgress;
   chunk: { index: number; total: number; label: string } | null;
+  recipe: Recipe | null;
 } {
   const status =
     state.status === "stitching"
@@ -955,5 +1086,6 @@ export function pipelineToJobView(state: VideoPipelineState): {
           label: chunkLabel,
         }
       : null,
+    recipe: state.recipe ?? null,
   };
 }

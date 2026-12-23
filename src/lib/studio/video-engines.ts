@@ -2,7 +2,7 @@
 
 export type VideoEngineId = "ltx" | "wan";
 
-/** LTX-2.5: opis (i opcjonalnie obraz) → wideo z dźwiękiem, 24 fps, jedno przejście. */
+/** LTX-2.5: opis (i opcjonalnie obraz) → wideo z dźwiękiem, 24 fps. Do 30 s jednym przejściem, dłużej scenami. */
 export const DEFAULT_VIDEO_ENGINE: VideoEngineId = "ltx";
 
 /** LTX-2.5 (Lightricks, int8 convrot z Comfy-Org). Pliki zgodne z workflow img2video-ltx25.json. */
@@ -32,7 +32,7 @@ export const VIDEO_ENGINE_OPTIONS: Array<{
     id: "ltx",
     label: "LTX-2.5 (domyślny)",
     blurb:
-      "Opis albo obraz → wideo z dźwiękiem, 24 fps, do 30 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
+      "Opis albo obraz → wideo z dźwiękiem, 24 fps, do 60 s (powyżej 30 s scenami, sklejane). 5 s w 1152×768 to około minuty.",
   },
   {
     id: "wan",
@@ -105,7 +105,8 @@ export function snapWanFps(fps: number): WanFpsOption {
 }
 
 /**
- * LTX-2.5: jedno przejście, 24 fps, czas w pełnych sekundach (klatki = 24·s + 1).
+ * LTX-2.5: 24 fps, czas w pełnych sekundach (klatki = 24·s + 1).
+ * Powyżej singlePassSec film idzie scenami, patrz planLtxScenes.
  * 30 s = 721 klatek: zmierzone na Legionie 2026-12-23 w 1152×768 (8 min, 15 GB VRAM, obraz spójny do końca).
  * Wymiary wielokrotnością 64 (pierwszy etap liczy w połowie rozdzielczości).
  */
@@ -115,7 +116,9 @@ export const LTX_UI_LIMITS = {
   sizeStep: 64,
   maxFps: 24,
   minDurationSec: 1,
-  maxDurationSec: 30,
+  maxDurationSec: 60,
+  /** Najdłuższy film w jednym przejściu. */
+  singlePassSec: 30,
   /** 24·30 + 1 */
   maxLength: 721,
   comfortLength: 121,
@@ -126,7 +129,7 @@ export const LTX_UI_LIMITS = {
   defaultFps: 24,
   defaultWidth: 1152,
   defaultHeight: 768,
-  note: "LTX-2.5: opis albo obraz → wideo z dźwiękiem, 24 fps, 1–30 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
+  note: "LTX-2.5: opis albo obraz → wideo z dźwiękiem, 24 fps, do 30 s w jednym przejściu, do 60 s scenami. Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
 } as const;
 
 /** Wymiar LTX-2.5: wielokrotność 64 w granicach UI. */
@@ -136,22 +139,7 @@ export function snapLtxSize(value: number, max: number = LTX_UI_LIMITS.maxWidth)
   return Math.min(max, Math.max(256, v));
 }
 
-/** Zmierzone na Legionie w 1152×768: [sekundy filmu, sekundy liczenia]. */
-const LTX_MEASURED: ReadonlyArray<readonly [number, number]> = [
-  [1, 40], [5, 75], [10, 150], [20, 280], [30, 480],
-];
-
-/** Ile mniej więcej potrwa film LTX-2.5 (minuty, co pół). */
-export function ltxEstimateMinutes(durationSec: number, width: number, height: number): number {
-  const d = clampLtxDuration(durationSec);
-  const i = Math.max(1, LTX_MEASURED.findIndex(([s]) => s >= d));
-  const [s0, t0] = LTX_MEASURED[i - 1]!;
-  const [s1, t1] = LTX_MEASURED[i]!;
-  const seconds = (t0 + ((d - s0) / (s1 - s0)) * (t1 - t0)) * ((width * height) / LTX_UI_LIMITS.comfortPixels);
-  return Math.max(0.5, Math.round(seconds / 30) / 2);
-}
-
-/** Czas LTX-2.5: pełne sekundy 1–30. */
+/** Czas LTX-2.5: pełne sekundy 1–60. */
 export function clampLtxDuration(value: number | undefined | null): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return LTX_UI_LIMITS.defaultDurationSec;
@@ -203,7 +191,7 @@ export function isVideoEngine(value: unknown): value is VideoEngineId {
   return value === "wan" || value === "ltx";
 }
 
-/** Silniki, które idą przez pipeline odcinków (tylko Wan; LTX-2.5 to jedno przejście). */
+/** Silniki, które idą przez pipeline odcinków po 81 klatek (tylko Wan; sceny LTX-2.5 planuje planLtxScenes). */
 export function isChunkedVideoEngine(value: VideoEngineId): value is "wan" {
   return value === "wan";
 }

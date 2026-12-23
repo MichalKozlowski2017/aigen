@@ -2,8 +2,9 @@
 Legion queue worker — advances aigen video pipelines without browser/Vercel after().
 
 2026-12: Wan 2.2 MoE (high + low noise, lightx2v 4 kroki) zamiast Wan 2.1.
-Pipeline odcinków dotyczy tylko Wan 2.2 — LTX-2.5 robi całe wideo jednym
-zadaniem (z dźwiękiem) i tu nie trafia. Jeden odcinek = kopia bez re-enkodowania.
+Wan 2.2: odcinki po 81 klatek. LTX-2.5 powyżej 30 s: sceny z dźwiękiem, których grafy
+panel zapisuje gotowe w pliku stanu (graphs); tu tylko zlecamy następną i sklejamy.
+Jeden odcinek = kopia bez re-enkodowania.
 
 Watches ComfyUI/input/aigen-pipeline-*.json (persist from PR #14).
 On c0 (…cN-1) success: last-frame → next chunk. On last chunk: ffmpeg stitch
@@ -127,7 +128,14 @@ def save_state(state: dict[str, Any], path: Path | None = None) -> Path:
     tmp = out.with_suffix(out.suffix + ".tmp")
     payload = json.dumps(state, ensure_ascii=False, indent=2)
     tmp.write_text(payload, encoding="utf-8")
-    tmp.replace(out)
+    for attempt in range(20):
+        try:
+            tmp.replace(out)
+            break
+        except PermissionError:  # panel akurat czyta ten plik przez ComfyUI
+            if attempt == 19:
+                raise
+            time.sleep(0.25)
     state["durableFilename"] = out.name
     state["durableSavedAt"] = int(time.time() * 1000)
     # mirror local copy
@@ -656,10 +664,151 @@ def finish_stitch(state: dict[str, Any]) -> None:
     log(f"DONE id={state['id'][:8]} stitched={final}")
 
 
+PREVIOUS_CLIP = "{{PREVIOUS_CLIP}}"
+SCENE_FADE_S = 0.4
+LOST_AFTER_S = 20.0
+_lost_since: dict[str, float] = {}
+
+
+def enqueue_scene(state: dict[str, Any], index: int) -> None:
+    graph = json.loads(json.dumps(state["graphs"][index]))
+    if index > 0:
+        clip = state["clips"][index - 1]
+        name = "/".join(p for p in (clip.get("subfolder"), clip["filename"]) if p)
+        for node in graph.values():
+            if node.get("inputs", {}).get("file") == PREVIOUS_CLIP:
+                node["inputs"]["file"] = f"{name} [output]"
+    # Postęp ComfyUI wysyła tylko do tego client_id, a słucha go przeglądarka.
+    client = (state.get("body") or {}).get("clientId") or f"{CLIENT}-{state['id'][:8]}"
+    try:
+        res = api("POST", "/prompt", {"prompt": graph, "client_id": client})
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(e.read().decode()[:800]) from e
+    state["chunkIndex"] = index
+    state["currentPromptId"] = res["prompt_id"]
+    state["status"] = "running"
+    log(f"ENQUEUE id={state['id'][:8]} scene={index} prompt={res['prompt_id']} ltx")
+
+
+def scene_stitch_cmd(
+    clips: list[Path], out: Path, chunks: list[dict[str, Any]], overlap: int, fps: float,
+    recipe: dict[str, Any] | None,
+) -> list[str]:
+    """Z każdej następnej sceny wypada wspólny początek; dźwięk przenika się tuż przed cięciem."""
+    n = len(clips)
+    f: list[str] = []
+    for i in range(n):
+        cut = f"trim=start_frame={overlap}," if i else ""
+        f.append(f"[{i}:v]{cut}setpts=PTS-STARTPTS[v{i}]")
+        # Dźwięk LTX kończy się ułamek sekundy przed obrazem, stąd koniec o klatkę wcześniej.
+        end = (int(chunks[i]["length"]) - 1) / fps
+        start = (overlap - 1) / fps - SCENE_FADE_S if i else 0.0
+        f.append(f"[{i}:a]atrim={start:.5f}:{end:.5f},asetpts=PTS-STARTPTS[a{i}]")
+    f.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]")
+    last = "a0"
+    for i in range(1, n):
+        f.append(f"[{last}][a{i}]acrossfade=d={SCENE_FADE_S}[x{i}]")
+        last = f"x{i}"
+    cmd = [str(FFMPEG), "-y"]
+    for c in clips:
+        cmd += ["-i", str(c)]
+    cmd += ["-filter_complex", ";".join(f), "-map", "[v]", "-map", f"[{last}]", "-map_metadata", "-1"]
+    if recipe:
+        cmd += ["-metadata", "aigen=" + json.dumps(recipe, ensure_ascii=False), "-movflags", "use_metadata_tags"]
+    return cmd + [
+        "-r", str(int(fps)), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", str(out),
+    ]
+
+
+def finish_scenes(state: dict[str, Any], path: Path) -> None:
+    plan = state["plan"]
+    clips = [resolve_clip_path(ref) for ref in state["clips"]]
+    if not all(clips):
+        raise RuntimeError("missing scene file")
+    state["status"] = "stitching"
+    state["currentPromptId"] = None
+    save_state(state, path)
+    out = OUTPUT / "studio" / f"video-ltx-scenes_{state['id'][:8]}.mp4"
+    tmp = STATE_DIR / out.name
+    r = subprocess.run(
+        scene_stitch_cmd(clips, tmp, plan["chunks"], int(plan["overlap"]), float(plan["fps"]), state.get("recipe")),
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"stitch failed: {r.stderr[-600:]}")
+    shutil.move(str(tmp), str(out))
+    ref = {"filename": out.name, "subfolder": "studio", "type": "output"}
+    state["outputs"] = [ref]
+    state["status"] = "completed"
+    save_state(state, path)
+    record_gallery_outputs([ref])
+    log(f"DONE id={state['id'][:8]} scenes={len(clips)} file={out.name}")
+
+
+def prompt_lost(prompt_id: str) -> bool:
+    """Nie ma go w kolejce ani w historii: anulowany przed startem albo restart ComfyUI."""
+    try:
+        q = api("GET", "/queue")
+        rows = (q.get("queue_running") or []) + (q.get("queue_pending") or [])
+        known = any(len(r) > 1 and r[1] == prompt_id for r in rows)
+        known = known or prompt_id in api("GET", f"/history/{prompt_id}")
+    except Exception:
+        known = True  # brak odpowiedzi to nie brak zadania
+    if known:
+        _lost_since.pop(prompt_id, None)
+        return False
+    return time.time() - _lost_since.setdefault(prompt_id, time.time()) > LOST_AFTER_S
+
+
+def advance_scenes(state: dict[str, Any], path: Path) -> bool:
+    """Film LTX ze scen. Od pierwszego zlecenia ten plik zapisuje tylko worker."""
+
+    def fail(reason: str) -> bool:
+        state["status"] = "failed"
+        state["error"] = reason[:500]
+        save_state(state, path)
+        log(f"FAIL id={state['id'][:8]} {reason[:300]}")
+        return True
+
+    if (state.get("advancingUntil") or 0) > int(time.time() * 1000):
+        return False
+    clips = state.setdefault("clips", [])
+    try:
+        pid = state.get("currentPromptId")
+        if pid:
+            status, refs, _entry = job_status(pid)
+            if status == "error":
+                return fail(f"Scena {state['chunkIndex'] + 1} nie policzyła się")
+            if status != "success":
+                if prompt_lost(pid):
+                    return fail("Zadanie zniknęło z kolejki ComfyUI")
+                return False
+            # LoadVideo dopisuje do wyników plik wejściowy, dlatego tylko type=output.
+            video = pick_video([r for r in refs if r["type"] == "output"])
+            if not video:
+                return fail(f"Scena {state['chunkIndex'] + 1} bez pliku mp4")
+            clips.append({k: video[k] for k in ("filename", "subfolder", "type")})
+            state["currentPromptId"] = None
+            save_state(state, path)
+        if len(clips) == int(state["plan"]["chunkCount"]):
+            finish_scenes(state, path)
+        else:
+            enqueue_scene(state, len(clips))
+            save_state(state, path)
+        return True
+    except Exception as e:
+        log(f"ERROR scenes id={state['id'][:8]}\n{traceback.format_exc()}")
+        return fail(str(e))
+
+
 def advance_one(state: dict[str, Any], path: Path) -> bool:
     """Advance one pipeline. Returns True if state changed meaningfully."""
     if state.get("status") in ("completed", "failed"):
         return False
+    if state.get("graphs"):
+        return advance_scenes(state, path)
 
     now = int(time.time() * 1000)
     lease = state.get("advancingUntil") or 0
