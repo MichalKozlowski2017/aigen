@@ -91,11 +91,26 @@
     0
    ],
    "on_true": [
-    "398:380",
+    "398:398",
     0
    ]
   },
   "class_type": "ComfySwitchNode"
+ },
+ "398:398": {
+  "inputs": {
+   "string": [
+    "398:380",
+    0
+   ],
+   "regex_pattern": "^\\s*((.{40}).*?)\\s*\\2.*$",
+   "replace": "\\1",
+   "case_insensitive": false,
+   "multiline": false,
+   "dotall": true,
+   "count": 1
+  },
+  "class_type": "RegexReplace"
  },
  "398:384": {
   "inputs": {

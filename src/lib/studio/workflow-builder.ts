@@ -51,6 +51,7 @@ import {
   singleChunkPlan,
   type ChunkPlan,
 } from "./wan-chunks";
+import { isLtxScript } from "./ltx-prompt";
 import { applyVideoOrientationSize } from "./video-orientation";
 import img2videoLtx25Template from "./workflows/img2video-ltx25.json";
 import txt2imgFlux2Template from "./workflows/txt2img-flux2.json";
@@ -483,7 +484,7 @@ function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
     DURATION: plan.durationSec,
     IMAGE: startImage ? imageBasename(startImage) : "",
     PREFIX: `studio/video-ltx-c${body.ltxChunkIndex ?? 0}`,
-    UPSAMPLE: body.upsample !== false,
+    UPSAMPLE: body.upsample !== false && !isLtxScript(body.prompt),
   });
   if (!startImage) removeLtxStartImage(graph);
   return graph;
