@@ -32,7 +32,7 @@ export const VIDEO_ENGINE_OPTIONS: Array<{
     id: "ltx",
     label: "LTX-2.5 (domyślny)",
     blurb:
-      "Opis albo obraz → wideo z dźwiękiem, 24 fps, do 10 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
+      "Opis albo obraz → wideo z dźwiękiem, 24 fps, do 30 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
   },
   {
     id: "wan",
@@ -106,7 +106,7 @@ export function snapWanFps(fps: number): WanFpsOption {
 
 /**
  * LTX-2.5: jedno przejście, 24 fps, czas w pełnych sekundach (klatki = 24·s + 1).
- * 10 s = 241 klatek — górna granica, którą Legion przechodzi bez dzielenia.
+ * 30 s = 721 klatek: zmierzone na Legionie 2026-12-23 w 1152×768 (8 min, 15 GB VRAM, obraz spójny do końca).
  * Wymiary wielokrotnością 64 (pierwszy etap liczy w połowie rozdzielczości).
  */
 export const LTX_UI_LIMITS = {
@@ -115,9 +115,9 @@ export const LTX_UI_LIMITS = {
   sizeStep: 64,
   maxFps: 24,
   minDurationSec: 1,
-  maxDurationSec: 10,
-  /** 24·10 + 1 */
-  maxLength: 241,
+  maxDurationSec: 30,
+  /** 24·30 + 1 */
+  maxLength: 721,
   comfortLength: 121,
   comfortPixels: 1152 * 768,
   comfortDurationSec: 5,
@@ -126,7 +126,7 @@ export const LTX_UI_LIMITS = {
   defaultFps: 24,
   defaultWidth: 1152,
   defaultHeight: 768,
-  note: "LTX-2.5: opis albo obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
+  note: "LTX-2.5: opis albo obraz → wideo z dźwiękiem, 24 fps, 1–30 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
 } as const;
 
 /** Wymiar LTX-2.5: wielokrotność 64 w granicach UI. */
@@ -136,7 +136,22 @@ export function snapLtxSize(value: number, max: number = LTX_UI_LIMITS.maxWidth)
   return Math.min(max, Math.max(256, v));
 }
 
-/** Czas LTX-2.5: pełne sekundy 1–10. */
+/** Zmierzone na Legionie w 1152×768: [sekundy filmu, sekundy liczenia]. */
+const LTX_MEASURED: ReadonlyArray<readonly [number, number]> = [
+  [1, 40], [5, 75], [10, 150], [20, 280], [30, 480],
+];
+
+/** Ile mniej więcej potrwa film LTX-2.5 (minuty, co pół). */
+export function ltxEstimateMinutes(durationSec: number, width: number, height: number): number {
+  const d = clampLtxDuration(durationSec);
+  const i = Math.max(1, LTX_MEASURED.findIndex(([s]) => s >= d));
+  const [s0, t0] = LTX_MEASURED[i - 1]!;
+  const [s1, t1] = LTX_MEASURED[i]!;
+  const seconds = (t0 + ((d - s0) / (s1 - s0)) * (t1 - t0)) * ((width * height) / LTX_UI_LIMITS.comfortPixels);
+  return Math.max(0.5, Math.round(seconds / 30) / 2);
+}
+
+/** Czas LTX-2.5: pełne sekundy 1–30. */
 export function clampLtxDuration(value: number | undefined | null): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return LTX_UI_LIMITS.defaultDurationSec;

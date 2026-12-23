@@ -10,6 +10,7 @@ import type { GalleryItem, Recipe } from "@/lib/studio/types";
 import {
   DEFAULT_VIDEO_ENGINE,
   LTX_UI_LIMITS,
+  ltxEstimateMinutes,
   VIDEO_ORIENTATION_LAST_KEY,
   VIDEO_ORIENTATION_OPTIONS,
   VIDEO_ORIENTATION_STORAGE_KEY,
@@ -86,7 +87,7 @@ type StartImage = {
 };
 
 const ENGINE_NOTES: Record<VideoEngineId, string> = {
-  ltx: "Z obrazu albo z samego opisu, z dźwiękiem, do 10 s. Zwykle 1–2 minuty.",
+  ltx: "Z obrazu albo z samego opisu, z dźwiękiem, do 30 s.",
   wan: "Tylko z obrazu startowego, bez dźwięku, do 60 s. Około 2 minut na każde 5 s filmu.",
 };
 
@@ -648,7 +649,7 @@ export function VideoStudio() {
   const chunkCount = plan.chunkPlan?.chunkCount ?? 1;
   const timeNote =
     form.engine === "ltx"
-      ? "z dźwiękiem, zwykle 1–2 minuty"
+      ? `z dźwiękiem, liczenie około ${String(ltxEstimateMinutes(plan.durationSec, plan.width, plan.height)).replace(".", ",")} min`
       : `bez dźwięku, około ${chunkCount * 2} min${chunkCount > 1 ? ` (${chunkCount} odcinki, sklejane)` : ""}`;
 
   const durationField = (

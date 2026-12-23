@@ -9,6 +9,7 @@ import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
 import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
 import { buildRecipe, recipeFromBytes } from "../src/lib/studio/recipe";
 import { splitPromptStyles, togglePromptStyle } from "../src/lib/studio/prompt-styles";
+import { ltxEstimateMinutes } from "../src/lib/studio/video-engines";
 import { buildWorkflow, planVideo } from "../src/lib/studio/workflow-builder";
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -141,7 +142,11 @@ async function main(): Promise<void> {
   const plan10 = planVideo({ videoEngine: "ltx", durationSec: 10 });
   assert(plan10.frames === 241 && plan10.chunkPlan?.chunkCount === 1, "ltx: 10 s = 241 klatek, 1 przejście");
   const plan30 = planVideo({ videoEngine: "ltx", durationSec: 30 });
-  assert(plan30.durationSec === 10 && plan30.durationClamped, "ltx: limit 10 s");
+  assert(plan30.frames === 721 && !plan30.durationClamped && plan30.chunkPlan?.chunkCount === 1, "ltx: 30 s = 721 klatek, 1 przejście");
+  const plan45 = planVideo({ videoEngine: "ltx", durationSec: 45 });
+  assert(plan45.durationSec === 30 && plan45.durationClamped, "ltx: limit 30 s");
+  const eta = [1, 5, 10, 20, 30].map((s) => ltxEstimateMinutes(s, 1152, 768)).join();
+  assert(eta === "0.5,1.5,2.5,4.5,8", `ltx: szacowany czas ${eta}`);
   const wan12 = planVideo({ videoEngine: "wan", durationSec: 12 });
   assert(wan12.chunkPlan?.chunked === true, "wan: 12 s → odcinki");
 

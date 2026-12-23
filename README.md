@@ -11,7 +11,7 @@ Szczegółowa konfiguracja: [docs/studio-setup.md](docs/studio-setup.md).
 | Obraz | **FLUX 3 Klein** (domyślny) | 16 kroków, cfg 1, kilka sekund na obraz. Opcja „Rozpisz prompt” (Qwen 3.5 9B) domyślnie włączona |
 | Obraz | **MOSS-Image** | 25 kroków, cfg 2.5, z negatywem, ok. 15 s |
 | Obraz | **Flux.2 Dev** | Najwolniejszy (ok. 1 min). Licencja tylko do użytku niekomercyjnego |
-| Wideo | **LTX-2.5** (domyślny) | Opis albo obraz → wideo **z dźwiękiem**, 24 fps, 1–10 s jednym przejściem, rozmiar co 64 px |
+| Wideo | **LTX-2.5** (domyślny) | Opis albo obraz → wideo **z dźwiękiem**, 24 fps, 1–30 s jednym przejściem, rozmiar co 64 px |
 | Wideo | **Wan 2.2** | MoE (high + low noise) + lightx2v 4 kroki, 16 fps, 832×480. Dłuższe filmy w odcinkach po 81 klatek, opcjonalnie RealESRGAN ×2 i RIFE |
 
 ## Wymagania

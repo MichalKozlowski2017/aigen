@@ -107,13 +107,13 @@ Nie commituj plików `.safetensors` / `.ckpt`.
 | MOSS, 1024² | ok. 15–20 s | |
 | MOSS, 1536² | ok. 40 s | |
 | Flux.2 Dev, 1024² | ok. 1 min | |
-| LTX-2.5, 1152×768, 4–5 s | ok. 1–1,5 min | z dźwiękiem; do 10 s (241 klatek) jednym przejściem, powyżej 121 klatek przy 1152×768 rośnie ryzyko braku VRAM |
+| LTX-2.5, 1152×768, 4–5 s | ok. 1–1,5 min | z dźwiękiem; 10 s ok. 2,5 min, 20 s ok. 5 min, 30 s (721 klatek) ok. 8 min, zawsze jednym przejściem (szczyt 15 GB VRAM) |
 | Wan 2.2, 832×480, 81 klatek | ok. 1,5–2 min | dłuższe filmy w odcinkach po 81 klatek |
 
 ### LTX-2.5
 
 - Opis albo obraz → wideo z dźwiękiem (`CreateVideo` + `SaveVideo`, mp4 z AAC).
-- Rozmiar zaokrąglany do wielokrotności 64 px, max 1536. Czas w pełnych sekundach (1–10), 24 fps, liczba klatek = 24·s + 1.
+- Rozmiar zaokrąglany do wielokrotności 64 px, max 1536. Czas w pełnych sekundach (1–30), 24 fps, liczba klatek = 24·s + 1.
 - Domyślny negatyw: `pc game, console game, video game, cartoon, childish, ugly`.
 - Bez obrazu startowego panel usuwa z grafu węzły obrazu (`removeLtxStartImage`) i film powstaje z samego opisu, na tych samych wagach.
 - Bez odcinków i bez sklejania – jedno zadanie Comfy.
@@ -153,6 +153,6 @@ Endpointy:
 | Galeria pusta | indeks (`seed-comfy-gallery-index.py`) i `/history`; lokalnie `COMFYUI_OUTPUT_DIR` |
 | Pobieranie zablokowane | tylko panel lokalny z `COMFYUI_MODELS_DIR` |
 | LTX: brak węzła albo pliku | ComfyUI ≥ 0.49 i pliki LTX-2.5 z tabeli w §4 |
-| LTX: brak pamięci przy 10 s | zmniejsz rozmiar (np. 960×640) albo czas |
+| LTX: brak pamięci przy długim filmie | zmniejsz rozmiar (np. 960×640) albo czas |
 | Wan: brak modelu | para UNET high/low i para LoRA lightx2v 4 kroki |
 | Wan stoi po odcinku 1 | `after()` / GET advance / JSON w `input`; **nie** włączaj `PIPELINE_LEGION_WORKER=1` „na zapas” |
