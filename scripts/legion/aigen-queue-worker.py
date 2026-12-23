@@ -803,6 +803,10 @@ def advance_scenes(state: dict[str, Any], path: Path) -> bool:
         return fail(str(e))
 
 
+PANEL_GRACE_S = 30.0
+_ready_since: dict[str, float] = {}
+
+
 def advance_one(state: dict[str, Any], path: Path) -> bool:
     """Advance one pipeline. Returns True if state changed meaningfully."""
     if state.get("status") in ("completed", "failed"):
@@ -812,7 +816,7 @@ def advance_one(state: dict[str, Any], path: Path) -> bool:
 
     now = int(time.time() * 1000)
     lease = state.get("advancingUntil") or 0
-    if lease > now and (state.get("status") == "stitching" or not state.get("currentPromptId")):
+    if lease > now:
         return False
 
     plan = state.get("plan") or {}
@@ -865,9 +869,11 @@ def advance_one(state: dict[str, Any], path: Path) -> bool:
     pid = state["currentPromptId"]
     status, refs, _entry = job_status(pid)
     if status in ("queued", "running", "unknown"):
-        state["status"] = "queued" if status == "queued" else "running"
-        save_state(state, path)
+        return False  # bez zapisu: nadpisalibyśmy to, co panel zmienił w tej chwili
+    # Panel prowadzi film, dopóki żyje. Przejmujemy, gdy gotowy odcinek czeka za długo.
+    if time.time() - _ready_since.setdefault(pid, time.time()) < PANEL_GRACE_S:
         return False
+    _ready_since.pop(pid, None)
 
     if status == "error":
         state["status"] = "failed"
