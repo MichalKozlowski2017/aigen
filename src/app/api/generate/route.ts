@@ -74,6 +74,7 @@ export async function POST(request: Request) {
           ? planVideo(parsed.data).engine
           : resolveImageEngine(parsed.data.model),
       upsample: parsed.data.upsample,
+      styles: parsed.data.styles,
     });
 
     const bodyForComfy = {

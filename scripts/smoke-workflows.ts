@@ -5,6 +5,9 @@
  *   npx --yes tsx scripts/smoke-workflows.ts
  */
 import { generateBodySchema } from "../src/lib/studio/schemas";
+import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
+import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
+import { togglePromptStyle } from "../src/lib/studio/prompt-styles";
 import { buildWorkflow, planVideo } from "../src/lib/studio/workflow-builder";
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -45,6 +48,35 @@ async function main(): Promise<void> {
   assert(String(moss["5"].inputs.text).endsWith("blur"), "moss: negative");
   const legacyFlux = await buildWorkflow(generateBodySchema.parse(cases[4]));
   assert(legacyFlux.engine === "flux2", "model=flux → Flux.2");
+
+  for (const preset of IMAGE_FORMAT_PRESETS) {
+    for (const size of Object.values(preset.sizes)) {
+      const body = generateBodySchema.parse({ kind: "image", prompt: "a horse", ...size });
+      const { workflow } = await buildWorkflow(body);
+      assert(
+        workflow["6"].inputs.width === size.width && workflow["6"].inputs.height === size.height,
+        `flux3: preset ${preset.id} ${size.width}×${size.height}`
+      );
+    }
+  }
+
+  const styled = await preparePromptForModel({ prompt: "a horse.", engine: "flux3", styles: ["natural-skin", "photoreal"] });
+  assert(/^Photographic style: unretouched .*; skin .*\. Scene: a horse\.$/.test(styled.modelPrompt), "styles: apply");
+  const phone = await preparePromptForModel({
+    prompt: "A cinematic portrait of a couple; photo taken with a Sony A7IV 85mm f/1.8 camera; shallow depth of field, hyper-detailed.",
+    engine: "flux3",
+    styles: ["photoreal", "phone"],
+  });
+  assert(phone.modelPrompt.endsWith("Scene: A portrait of a couple."), `styles: strip → ${phone.modelPrompt}`);
+  const cine = await preparePromptForModel({ prompt: "cinematic horse", engine: "flux3", styles: ["photoreal", "cinematic"] });
+  assert(cine.modelPrompt.endsWith("Scene: cinematic horse"), "styles: filmowy klimat zostawia cinematic");
+  const plain = await preparePromptForModel({ prompt: "a horse", engine: "flux3" });
+  assert(plain.modelPrompt === "a horse", "styles: none → prompt bez zmian");
+  const mossStyled = await preparePromptForModel({ prompt: "a horse", engine: "moss", styles: ["photoreal"] });
+  assert(!/cinematic/.test(mossStyled.modelPrompt), "styles: zastępują dopisek jakości");
+  const video = await preparePromptForModel({ prompt: "a horse", kind: "video", engine: "ltx", styles: ["photoreal"] });
+  assert(video.modelPrompt === "a horse", "styles: nie dotyczą wideo");
+  assert(togglePromptStyle(["photoreal", "cinematic"], "phone").join() === "photoreal,phone", "styles: wykluczanie");
 
   const ltx = (await buildWorkflow(generateBodySchema.parse(cases[5]))).workflow;
   assert(ltx["398:362"].inputs.value === 4, "ltx: duration");

@@ -19,11 +19,19 @@ import {
   IMAGE_DIMENSION_MAX,
   IMAGE_DIMENSION_MIN,
   IMAGE_DIMENSION_STEP,
-  IMAGE_FORMAT_CUSTOM,
+  DEFAULT_IMAGE_FORMAT,
+  DEFAULT_IMAGE_SIZE_TIER,
   IMAGE_FORMAT_PRESETS,
-  getImageFormatPreset,
-  type ImageFormatSelection,
+  IMAGE_SIZE_TIERS,
+  getImageSize,
+  type ImageFormatId,
+  type ImageSizeTier,
 } from "@/lib/studio/image-presets";
+import {
+  PROMPT_STYLES,
+  togglePromptStyle,
+  type PromptStyleId,
+} from "@/lib/studio/prompt-styles";
 import {
   shouldFreeBeforeJob,
   writeLastEngineFamily,
@@ -150,6 +158,8 @@ export function GenerateForm({
   );
   /** Rozpisywanie promptu w ComfyUI (FLUX 3: Qwen 3.5 9B, LTX-2.5: Gemma 4 E2B). */
   const [upsample, setUpsample] = useState(true);
+  /** Style dopisywane do prompta obrazu (fotorealizm itd.). */
+  const [styles, setStyles] = useState<PromptStyleId[]>([]);
   /** Rozpisanie dzieje się w ComfyUI, więc podgląd niżej to samo tłumaczenie. */
   const upsampleActive =
     upsample &&
@@ -175,7 +185,7 @@ export function GenerateForm({
   } | null>(null);
   const videoLimits = videoEngine === "wan" ? WAN_UI_LIMITS : LTX_UI_LIMITS;
   const [width, setWidth] = useState<number>(() => {
-    if (kind !== "video") return getImageFormatPreset("square").width;
+    if (kind !== "video") return getImageSize(DEFAULT_IMAGE_FORMAT, DEFAULT_IMAGE_SIZE_TIER).width;
     const stored = readStoredOrientation();
     const resolved = resolveVideoOrientation({
       mode: stored.mode,
@@ -184,7 +194,7 @@ export function GenerateForm({
     return videoSizeForOrientation(DEFAULT_VIDEO_ENGINE === "wan" ? "wan" : "ltx", resolved).width;
   });
   const [height, setHeight] = useState<number>(() => {
-    if (kind !== "video") return getImageFormatPreset("square").height;
+    if (kind !== "video") return getImageSize(DEFAULT_IMAGE_FORMAT, DEFAULT_IMAGE_SIZE_TIER).height;
     const stored = readStoredOrientation();
     const resolved = resolveVideoOrientation({
       mode: stored.mode,
@@ -192,8 +202,13 @@ export function GenerateForm({
     });
     return videoSizeForOrientation(DEFAULT_VIDEO_ENGINE === "wan" ? "wan" : "ltx", resolved).height;
   });
-  /** Kwadrat przy 1024×1024. Edycja pól przełącza na Własny. */
-  const [imageFormat, setImageFormat] = useState<ImageFormatSelection>("square");
+  const [imageFormat, setImageFormat] =
+    useState<ImageFormatId>(DEFAULT_IMAGE_FORMAT);
+  const [imageTier, setImageTier] = useState<ImageSizeTier>(
+    DEFAULT_IMAGE_SIZE_TIER
+  );
+  /** Ręczna edycja pól: żaden preset nie jest zaznaczony. */
+  const [customImageSize, setCustomImageSize] = useState(false);
   const [seed, setSeed] = useState(-1);
   const [batch, setBatch] = useState(1);
   const [durationSec, setDurationSec] = useState<number>(
@@ -352,12 +367,13 @@ export function GenerateForm({
     label: string;
   } | null>(null);
 
-  function applyImageFormat(id: ImageFormatSelection) {
-    setImageFormat(id);
-    if (id === "custom") return;
-    const preset = getImageFormatPreset(id);
-    setWidth(preset.width);
-    setHeight(preset.height);
+  function applyImageSize(format: ImageFormatId, tier: ImageSizeTier) {
+    const size = getImageSize(format, tier);
+    setImageFormat(format);
+    setImageTier(tier);
+    setCustomImageSize(false);
+    setWidth(size.width);
+    setHeight(size.height);
   }
 
   function applyVideoEngine(next: VideoEngineId) {
@@ -454,6 +470,7 @@ export function GenerateForm({
             kind,
             engine: kind === "video" ? videoEngine : resolveImageEngine(model),
             upsample,
+            styles: kind === "image" ? styles : [],
           }),
         });
         const data = await res.json();
@@ -485,7 +502,7 @@ export function GenerateForm({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [prompt, negativePrompt, kind, videoEngine, model, upsample]);
+  }, [prompt, negativePrompt, kind, videoEngine, model, upsample, styles]);
 
   useEffect(() => {
     // Pipeline ma własny poller — nie dubluj /api/jobs.
@@ -943,6 +960,7 @@ export function GenerateForm({
           seed,
           batch: kind === "image" ? batch : 1,
           upsample,
+          styles: kind === "image" ? styles : [],
           ...(localVideoEngine ? { orientation: orientationMode } : {}),
         };
 
@@ -1500,6 +1518,52 @@ export function GenerateForm({
           </label>
         ) : null}
 
+        {kind === "image" ? (
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
+              Styl zdjęcia
+            </legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {PROMPT_STYLES.map((style) => {
+                const checked = styles.includes(style.id);
+                return (
+                  <label
+                    key={style.id}
+                    className={[
+                      "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition",
+                      checked
+                        ? "border-teal-400/50 bg-teal-400/10"
+                        : "border-studio-border bg-studio-surface hover:border-studio-border-strong",
+                    ].join(" ")}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setStyles((current) => togglePromptStyle(current, style.id))
+                      }
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="block text-sm text-stone-200">
+                        {style.label}
+                      </span>
+                      <span className="block text-[11px] text-stone-500">
+                        {style.blurb}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-stone-500">
+              Możesz łączyć kilka. Style, które sobie przeczą, odznaczają się
+              same. Fotorealizm i telefon usuwają też z promptu słowa typu
+              „cinematic”.
+            </p>
+          </fieldset>
+        ) : null}
+
         {(kind === "image" && imageSpec?.supportsNegative) ||
         kind === "video" ? (
           <div>
@@ -1561,23 +1625,58 @@ export function GenerateForm({
             />
           </Field>
           {kind === "image" ? (
+            <>
+            <fieldset className="space-y-2 sm:col-span-2">
+              <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
+                Wielkość
+              </legend>
+              <div
+                className="grid grid-cols-3 gap-2"
+                role="group"
+                aria-label="Wielkość obrazu"
+              >
+                {IMAGE_SIZE_TIERS.map((tier) => {
+                  const selected = !customImageSize && imageTier === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => applyImageSize(imageFormat, tier.id)}
+                      className={[
+                        "min-h-11 rounded-lg border px-3 py-2 text-center text-sm transition",
+                        selected
+                          ? "border-teal-400/50 bg-teal-400/10 text-teal-50"
+                          : "border-studio-border bg-studio-surface text-stone-300 hover:border-studio-border-strong",
+                      ].join(" ")}
+                    >
+                      <span className="block font-medium">{tier.label}</span>
+                      <span className="mt-0.5 block text-[11px] text-stone-500">
+                        {tier.blurb}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
             <fieldset className="space-y-2 sm:col-span-2">
               <legend className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
                 Format
               </legend>
               <div
-                className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3"
                 role="group"
                 aria-label="Format obrazu"
               >
-                {[...IMAGE_FORMAT_PRESETS, IMAGE_FORMAT_CUSTOM].map((opt) => {
-                  const selected = imageFormat === opt.id;
+                {IMAGE_FORMAT_PRESETS.map((opt) => {
+                  const selected = !customImageSize && imageFormat === opt.id;
+                  const size = opt.sizes[imageTier];
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => applyImageFormat(opt.id)}
+                      onClick={() => applyImageSize(opt.id, imageTier)}
                       className={[
                         "min-h-11 rounded-lg border px-3 py-2 text-center text-sm transition",
                         selected
@@ -1587,13 +1686,19 @@ export function GenerateForm({
                     >
                       <span className="block font-medium">{opt.label}</span>
                       <span className="mt-0.5 block text-[11px] text-stone-500">
-                        {opt.blurb}
+                        {opt.ratio} · {size.width}×{size.height}
                       </span>
                     </button>
                   );
                 })}
               </div>
+              <p className="text-[11px] text-stone-500">
+                {customImageSize
+                  ? "Własny rozmiar z pól poniżej."
+                  : "Własny rozmiar wpisz w polach poniżej."}
+              </p>
             </fieldset>
+            </>
           ) : null}
           <Field
             label={orientedSize ? "Szerokość (z orientacji)" : "Szerokość"}
@@ -1613,7 +1718,7 @@ export function GenerateForm({
               disabled={Boolean(orientedSize)}
               onChange={(e) => {
                 setWidth(Number(e.target.value));
-                if (kind === "image") setImageFormat("custom");
+                if (kind === "image") setCustomImageSize(true);
               }}
               className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm disabled:opacity-60"
             />
@@ -1636,7 +1741,7 @@ export function GenerateForm({
               disabled={Boolean(orientedSize)}
               onChange={(e) => {
                 setHeight(Number(e.target.value));
-                if (kind === "image") setImageFormat("custom");
+                if (kind === "image") setCustomImageSize(true);
               }}
               className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2 text-sm disabled:opacity-60"
             />
