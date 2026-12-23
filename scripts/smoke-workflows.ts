@@ -9,8 +9,13 @@ import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
 import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
 import { buildRecipe, recipeFromBytes } from "../src/lib/studio/recipe";
 import { splitPromptStyles, togglePromptStyle } from "../src/lib/studio/prompt-styles";
-import { ltxEstimateMinutes } from "../src/lib/studio/video-engines";
-import { buildWorkflow, planVideo } from "../src/lib/studio/workflow-builder";
+import { ltxEstimateMinutes, ltxSceneTimes, planLtxScenes } from "../src/lib/studio/ltx-scenes";
+import {
+  LTX_PREVIOUS_CLIP,
+  buildLtxSceneWorkflows,
+  buildWorkflow,
+  planVideo,
+} from "../src/lib/studio/workflow-builder";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -143,8 +148,30 @@ async function main(): Promise<void> {
   assert(plan10.frames === 241 && plan10.chunkPlan?.chunkCount === 1, "ltx: 10 s = 241 klatek, 1 przejście");
   const plan30 = planVideo({ videoEngine: "ltx", durationSec: 30 });
   assert(plan30.frames === 721 && !plan30.durationClamped && plan30.chunkPlan?.chunkCount === 1, "ltx: 30 s = 721 klatek, 1 przejście");
-  const plan45 = planVideo({ videoEngine: "ltx", durationSec: 45 });
-  assert(plan45.durationSec === 30 && plan45.durationClamped, "ltx: limit 30 s");
+  assert(planVideo({ videoEngine: "ltx", durationSec: 75 }).durationSec === 60, "ltx: limit 60 s");
+  for (let s = 31; s <= 60; s += 1) {
+    const plan = planLtxScenes(s);
+    assert(plan.chunks.reduce((n, c) => n + c.uniqueFrames, 0) === 24 * s + 1, `sceny ${s} s: suma klatek`);
+    assert(plan.chunkCount === (s <= 40 ? 2 : 3), `sceny ${s} s: liczba`);
+    assert(plan.chunks.every((c) => (c.length - 1) % 24 === 0 && c.length <= 21 * 24 + 1), `sceny ${s} s: długości`);
+    assert(ltxSceneTimes(plan).at(-1)?.to === s, `sceny ${s} s: czasy`);
+  }
+  const film = generateBodySchema.parse({ kind: "video", prompt: "a", videoEngine: "ltx", durationSec: 50, seed: 7 });
+  const scenes = buildLtxSceneWorkflows(film, ["one", "two", "three"]);
+  scenes.forEach((graph, i) => {
+    const text = JSON.stringify(graph);
+    assert(text.includes(LTX_PREVIOUS_CLIP) === i > 0, `scena ${i}: poprzedni odcinek`);
+    assert(!text.includes("poprzednia-scena.png") && !("395" in graph), `scena ${i}: bez obrazu`);
+    assert(graph["398:376"].inputs.value === ["one", "two", "three"][i], `scena ${i}: opis`);
+    assert(graph["398:339"].inputs.noise_seed === 7 + i, `scena ${i}: seed`);
+    for (const [id, node] of Object.entries(graph)) {
+      for (const [key, value] of Object.entries(node.inputs)) {
+        if (Array.isArray(value)) assert(String(value[0]) in graph, `scena ${i}: ${id}.${key} wskazuje na usunięty węzeł`);
+      }
+    }
+  });
+  assert(scenes[1]!["prev:tail"].inputs.batch_index === 17 * 24 + 1 - 25, "scena 1: początek wspólnych klatek");
+  assert(scenes[1]!["398:362"].inputs.value === 18, "scena 1: długość z zapasem");
   const eta = [1, 5, 10, 20, 30].map((s) => ltxEstimateMinutes(s, 1152, 768)).join();
   assert(eta === "0.5,1.5,2.5,4.5,8", `ltx: szacowany czas ${eta}`);
   const wan12 = planVideo({ videoEngine: "wan", durationSec: 12 });

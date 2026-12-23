@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ImageNormalizeError,
   normalizeImageForUpload,
@@ -11,6 +11,7 @@ import {
   DEFAULT_VIDEO_ENGINE,
   LTX_UI_LIMITS,
   ltxEstimateMinutes,
+  ltxSceneTimes,
   VIDEO_ORIENTATION_LAST_KEY,
   VIDEO_ORIENTATION_OPTIONS,
   VIDEO_ORIENTATION_STORAGE_KEY,
@@ -66,6 +67,8 @@ const START_KEY = "aigen.video.start";
 
 type VideoForm = {
   prompt: string;
+  /** Opisy scen 2 i 3 (LTX-2.5 powyżej 30 s). Zostają, gdy film chwilowo się skróci. */
+  scenes: string[];
   engine: VideoEngineId;
   durationSec: number;
   fps: number;
@@ -87,13 +90,14 @@ type StartImage = {
 };
 
 const ENGINE_NOTES: Record<VideoEngineId, string> = {
-  ltx: "Z obrazu albo z samego opisu, z dźwiękiem, do 30 s.",
+  ltx: "Z obrazu albo z samego opisu, z dźwiękiem, do 60 s. Powyżej 30 s opisujesz film scenami.",
   wan: "Tylko z obrazu startowego, bez dźwięku, do 60 s. Około 2 minut na każde 5 s filmu.",
 };
 
 function defaultForm(): VideoForm {
   return {
     prompt: "",
+    scenes: [],
     engine: DEFAULT_VIDEO_ENGINE,
     durationSec: LTX_UI_LIMITS.defaultDurationSec,
     fps: LTX_UI_LIMITS.defaultFps,
@@ -124,6 +128,7 @@ function loadForm(): VideoForm {
   return {
     ...base,
     prompt: typeof stored.prompt === "string" ? stored.prompt : "",
+    scenes: Array.isArray(stored.scenes) ? stored.scenes.map((s) => (typeof s === "string" ? s : "")).slice(0, 2) : [],
     engine,
     durationSec: clampDuration(engine, Number(stored.durationSec ?? base.durationSec)),
     fps: engine === "wan" ? snapWanFps(Number(stored.fps ?? 16)) : LTX_UI_LIMITS.defaultFps,
@@ -143,6 +148,7 @@ function formFromRecipe(recipe: Recipe, base: VideoForm, lockSeed: boolean): Vid
   return {
     ...base,
     prompt: recipe.prompt,
+    scenes: recipe.scenes ?? [],
     engine,
     durationSec: clampDuration(engine, recipe.durationSec ?? base.durationSec),
     fps: engine === "wan" ? snapWanFps(recipe.fps ?? 16) : LTX_UI_LIMITS.defaultFps,
@@ -152,6 +158,13 @@ function formFromRecipe(recipe: Recipe, base: VideoForm, lockSeed: boolean): Vid
     seedLocked: lockSeed && recipe.seed != null,
     seed: recipe.seed != null ? String(recipe.seed) : "",
   };
+}
+
+/** Opisy scen 2…N, które ten film naprawdę ma. */
+function extraScenes(form: VideoForm): string[] {
+  if (form.engine !== "ltx") return [];
+  const count = planLtxVideo({ durationSec: form.durationSec }).chunkPlan?.chunkCount ?? 1;
+  return Array.from({ length: count - 1 }, (_, i) => form.scenes[i] ?? "");
 }
 
 function startFromRecipe(recipe: Recipe): StartImage | null {
@@ -197,6 +210,9 @@ export function VideoStudio() {
   const isDesktop = useIsDesktop();
   const uid = useId();
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const scene2Ref = useRef<HTMLTextAreaElement | null>(null);
+  const scene3Ref = useRef<HTMLTextAreaElement | null>(null);
+  const sceneRefs = useMemo(() => [scene2Ref, scene3Ref], []);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const startFileRef = useRef<File | null>(null);
 
@@ -248,6 +264,7 @@ export function VideoStudio() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
+  const [sceneError, setSceneError] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
   const recent = useRecent("video");
@@ -286,6 +303,10 @@ export function VideoStudio() {
           maxPerChunk: form.wanChunkMax,
         })
       : planLtxVideo({ width: target.width, height: target.height, durationSec: form.durationSec });
+  const scenes = extraScenes(form);
+  const sceneTimes = form.engine === "ltx" && plan.chunkPlan ? ltxSceneTimes(plan.chunkPlan) : [];
+  const sceneLabel = (i: number) =>
+    `Scena ${i + 1} z ${sceneTimes.length} (${sceneTimes[i]!.from}–${sceneTimes[i]!.to} s)`;
   const isScript = isLtxScript(form.prompt);
   const upsampleActive = form.upsample && form.engine === "ltx" && !isScript;
   const previewUrl = localPreview ?? startPreviewUrl(start);
@@ -423,6 +444,16 @@ export function VideoStudio() {
         return;
       }
       setPromptError(null);
+      const scenes = extraScenes(f).map((s) => s.trim());
+      const empty = scenes.indexOf("");
+      if (empty >= 0) {
+        setSceneError(empty);
+        if (!isDesktop) setSheetOpen(true);
+        // Na telefonie pole pojawia się dopiero z otwartym arkuszem.
+        window.setTimeout(() => sceneRefs[empty]?.current?.focus(), 50);
+        return;
+      }
+      setSceneError(null);
       setStartError(null);
 
       const size = videoSizeForOrientation(
@@ -454,6 +485,7 @@ export function VideoStudio() {
         kind: "video",
         engine: f.engine,
         prompt: f.prompt,
+        ...(scenes.length ? { scenes } : {}),
         width: size.width,
         height: size.height,
         seed: seed >= 0 ? seed : undefined,
@@ -468,6 +500,7 @@ export function VideoStudio() {
       const base: Record<string, unknown> = {
         kind: "video",
         prompt: f.prompt,
+        ...(scenes.length ? { scenes } : {}),
         width: size.width,
         height: size.height,
         seed,
@@ -478,13 +511,14 @@ export function VideoStudio() {
       };
 
       const usePipeline =
-        isChunkedVideoEngine(f.engine) &&
-        (Boolean(wanPlan?.chunkPlan?.chunked) || f.postRife || f.postUpscale);
+        scenes.length > 0 ||
+        (isChunkedVideoEngine(f.engine) &&
+          (Boolean(wanPlan?.chunkPlan?.chunked) || f.postRife || f.postUpscale));
 
       setWatchRun(true);
       setComparing(false);
       void startJob(draft, async (clientId) => {
-        // Wan dłuższy niż jeden odcinek albo z obróbką: prowadzi go serwer.
+        // LTX ze scen oraz Wan dłuższy niż jeden odcinek albo z obróbką.
         if (usePipeline) {
           const res = await fetch("/api/video/pipeline", {
             method: "POST",
@@ -492,9 +526,9 @@ export function VideoStudio() {
             body: JSON.stringify({
               ...base,
               clientId,
-              durationSec: f.durationSec,
-              fps: snapWanFps(f.fps),
-              startImage: startName,
+              durationSec,
+              fps,
+              ...(startName ? { startImage: startName } : {}),
               videoEngine: f.engine,
               postRife: f.postRife,
               postUpscale: f.postUpscale,
@@ -504,11 +538,11 @@ export function VideoStudio() {
           });
           const data = await res.json();
           if (!data.ok) throw submitErrorFrom(data, res.status);
-          const total = wanPlan?.chunkPlan?.chunkCount ?? 1;
+          const total = wanPlan?.chunkPlan?.chunkCount ?? 1 + scenes.length;
           return {
             promptId: typeof data.promptId === "string" ? data.promptId : null,
             pipelineId: data.pipelineId as string,
-            recipe: draft,
+            recipe: (data.job?.recipe as Recipe | null | undefined) ?? draft,
             chunkInfo: (data.chunkInfo as ChunkInfo | undefined) ?? {
               index: 1,
               total,
@@ -546,7 +580,7 @@ export function VideoStudio() {
         };
       });
     },
-    [startJob, isDesktop]
+    [startJob, isDesktop, sceneRefs]
   );
 
   // Przekazanie: „Zrób film” z obrazu albo ustawienia filmu z galerii.
@@ -624,6 +658,7 @@ export function VideoStudio() {
     applyRecipe(recipe, true);
     setView("start");
     setPromptError(null);
+    setSceneError(null);
     setNote(
       recipe.startImage
         ? "Wczytano opis, obraz startowy i ustawienia tego filmu."
@@ -649,7 +684,7 @@ export function VideoStudio() {
   const chunkCount = plan.chunkPlan?.chunkCount ?? 1;
   const timeNote =
     form.engine === "ltx"
-      ? `z dźwiękiem, liczenie około ${String(ltxEstimateMinutes(plan.durationSec, plan.width, plan.height)).replace(".", ",")} min`
+      ? `z dźwiękiem, liczenie około ${String(ltxEstimateMinutes(plan.durationSec, plan.width, plan.height)).replace(".", ",")} min${chunkCount > 1 ? ` (${chunkCount} sceny, sklejane)` : ""}`
       : `bez dźwięku, około ${chunkCount * 2} min${chunkCount > 1 ? ` (${chunkCount} odcinki, sklejane)` : ""}`;
 
   const durationField = (
@@ -675,6 +710,9 @@ export function VideoStudio() {
       />
       <p id={`${uid}-dur-note`} className="text-xs text-ink-2">
         Wyjdzie {outText}, {timeNote}. Najdłużej {limits.maxDurationSec} s.
+        {form.engine === "ltx" && chunkCount === 1
+          ? ` Powyżej ${LTX_UI_LIMITS.singlePassSec} s film dzieli się na sceny.`
+          : ""}
       </p>
       {plan.vramRisky ? (
         <p className="mt-1.5 rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn">
@@ -931,9 +969,11 @@ export function VideoStudio() {
         // W trakcie wgrywania film poszedłby bez obrazu.
         if (!uploadBusy) generate(form, start, orientation);
       }}
-      label={start ? "Opis ruchu" : "Opis filmu"}
+      label={sceneTimes.length > 1 ? sceneLabel(0) : start ? "Opis ruchu" : "Opis filmu"}
       placeholder={
-        start
+        sceneTimes.length > 1 && !isDesktop
+          ? `${sceneLabel(0)}: co widać i co się dzieje…`
+          : start
           ? "Co ma się dziać: ruch, kamera, dźwięk…"
           : "Co widać i co się dzieje: scena, ruch, kamera, dźwięk…"
       }
@@ -954,6 +994,35 @@ export function VideoStudio() {
       ) : null}
     </PromptField>
   );
+
+  const sceneFields = scenes.map((value, i) => (
+    <PromptField
+      key={i}
+      value={value}
+      onChange={(text) => {
+        const next = [0, 1].map((k) => form.scenes[k] ?? "");
+        next[i] = text;
+        patch({ scenes: next });
+        if (sceneError === i) setSceneError(null);
+      }}
+      onSubmit={() => {
+        if (!uploadBusy) generate(form, start, orientation);
+      }}
+      label={sceneLabel(i + 1)}
+      placeholder="Co dzieje się dalej? Nazwij postać tak samo jak wcześniej."
+      error={sceneError === i ? `Opisz scenę ${i + 2}.` : null}
+      inputRef={sceneRefs[i]}
+    />
+  ));
+  const sceneBlock =
+    sceneFields.length > 0 ? (
+      <>
+        {sceneFields}
+        <p className="text-xs text-ink-2">
+          Każda scena zaczyna się od ostatniej sekundy poprzedniej: przejmuje ruch, wygląd i muzykę.
+        </p>
+      </>
+    ) : null;
 
   const imageRatio = start?.dims ? start.dims.width / start.dims.height : target.width / target.height;
 
@@ -1098,6 +1167,7 @@ export function VideoStudio() {
           <>
             {startPicker}
             {promptField}
+            {sceneBlock}
             {durationField}
             {rest}
           </>
@@ -1136,6 +1206,7 @@ export function VideoStudio() {
         sheet={
           <>
             {durationField}
+            {sceneBlock}
             {rest}
             {promptHint}
             <ModelPromptPreview text={preview.text} busy={preview.busy} willExpand={upsampleActive} />

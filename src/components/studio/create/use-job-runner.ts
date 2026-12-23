@@ -125,6 +125,7 @@ type JobPayload = {
   cancelled?: boolean;
   reused?: boolean;
   promptId?: string;
+  recipe?: Recipe | null;
 };
 
 function outputsToItems(
@@ -215,7 +216,7 @@ export function useJobRunner({
 
   const { live, open: openLive, close: closeLive, resume: resumeLive } = useLiveJob(promptId, run !== null);
 
-  /** Ostatni stan każdego zadania tego uruchomienia (odcinki Wan) i start pierwszego. */
+  /** Ostatni stan każdego zadania tego uruchomienia (odcinki, sceny) i start pierwszego. */
   const jobsRef = useRef(new Map<string, LiveJob>());
   const laptopAtRef = useRef<number | null>(null);
   useEffect(() => {
@@ -365,7 +366,7 @@ export function useJobRunner({
     };
   }, [promptId, pipelineId, end, deliver]);
 
-  // ——— Długi film Wan: serwer prowadzi odcinki, sklejanie i obróbkę ———
+  // ——— Długi film (Wan w odcinkach, LTX ze scen): przeglądarka tylko śledzi ———
   useEffect(() => {
     if (!pipelineId) return;
     let cancelled = false;
@@ -438,7 +439,7 @@ export function useJobRunner({
         const job = data.job;
 
         if (job.status === "completed") {
-          const recipe = runRef.current?.recipe ?? null;
+          const recipe = runRef.current?.recipe ?? job.recipe ?? null;
           const ran = runRef.current;
           forget();
           end(runRef.current?.promptId);
@@ -622,7 +623,7 @@ export function useJobRunner({
 
 export type JobRunner = ReturnType<typeof useJobRunner>;
 
-/** Długi film Wan: procent i czas całości, a nie samego odcinka. */
+/** Długi film: procent i czas całości, a nie samego odcinka. */
 function wholeFilm(view: TimelineView, chunk: ChunkInfo | null): TimelineView {
   if (!chunk || chunk.total <= 1) return view;
   const { index, total } = chunk;

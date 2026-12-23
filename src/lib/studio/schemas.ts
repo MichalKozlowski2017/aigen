@@ -10,6 +10,8 @@ export const generateBodySchema = z.object({
   kind: z.enum(["image", "video"]).default("image"),
   prompt: z.string().min(1).max(4000),
   negativePrompt: z.string().max(4000).optional().default(""),
+  /** LTX-2.5 powyżej 30 s: opisy kolejnych scen (pierwszą opisuje prompt). */
+  scenes: z.array(z.string().trim().min(1).max(4000)).max(2).optional(),
   /** Silnik obrazu. Formularz wideo go nie ma, więc puste = brak wyboru. */
   model: z.preprocess(
     (value) => (value === "" ? undefined : value),
@@ -21,7 +23,7 @@ export const generateBodySchema = z.object({
   batch: z.number().int().min(1).max(4).optional().default(1),
   steps: z.number().int().min(1).max(60).optional(),
   cfg: z.number().min(1).max(30).optional(),
-  /** Sekundy klipu — tylko video (LTX-2.5: 1–30 s, Wan: do 60 s odcinkami) */
+  /** Sekundy klipu — tylko video (LTX-2.5: 1–60 s, powyżej 30 s scenami; Wan: do 60 s odcinkami) */
   durationSec: z.number().min(1).max(60).optional(),
   fps: z.number().int().min(1).max(30).optional(),
   /** Nazwa pliku w ComfyUI input (po uploadzie lub już obecna) */

@@ -97,7 +97,8 @@ function extractOutputsFromHistoryEntry(
           subfolder?: string;
           type?: string;
         };
-        if (rec.filename) {
+        // LoadVideo zgłasza jako wynik plik, który tylko wczytał.
+        if (rec.filename && rec.type !== "input") {
           list.push(
             normalizeComfyMediaRef(
               rec.filename,

@@ -48,10 +48,10 @@ import {
 import {
   WAN_CHUNK_OVERLAP,
   planWanChunks,
-  singleChunkPlan,
   type ChunkPlan,
 } from "./wan-chunks";
 import { isLtxScript } from "./ltx-prompt";
+import { LTX_SCENE_OVERLAP, ltxChunkSeconds, planLtxScenes } from "./ltx-scenes";
 import { applyVideoOrientationSize } from "./video-orientation";
 import img2videoLtx25Template from "./workflows/img2video-ltx25.json";
 import txt2imgFlux2Template from "./workflows/txt2img-flux2.json";
@@ -61,6 +61,7 @@ import txt2videoWanTemplate from "./workflows/txt2video-wan.json";
 
 export type { ChunkPlan } from "./wan-chunks";
 export { planWanChunks } from "./wan-chunks";
+export { ltxEstimateMinutes, ltxSceneTimes } from "./ltx-scenes";
 export { DEFAULT_LTX_NEGATIVE, DEFAULT_MOSS_NEGATIVE, DEFAULT_WAN_NEGATIVE } from "./defaults";
 export {
   DEFAULT_VIDEO_ENGINE,
@@ -75,7 +76,6 @@ export {
   WAN_CHUNK_PREFERRED_FAST,
   WAN_CHUNK_LENGTH_OPTIONS,
   LTX_UI_LIMITS,
-  ltxEstimateMinutes,
   clampLtxDuration,
   ltxFramesForDuration,
   snapLtxSize,
@@ -409,8 +409,8 @@ export function planWanVideo(body: {
 }
 
 /**
- * LTX-2.5: jedno przejście, 24 fps, pełne sekundy 1–30 (klatki = 24·s + 1),
- * wymiary co 64 px. Plan zawsze ma jeden odcinek.
+ * LTX-2.5: 24 fps, pełne sekundy 1–60 (klatki = 24·s + 1), wymiary co 64 px.
+ * Do 30 s jedno przejście, dłużej sceny (planLtxScenes).
  */
 export function planLtxVideo(body: {
   width?: number;
@@ -426,6 +426,7 @@ export function planLtxVideo(body: {
   const requested = body.durationSec ?? LTX_UI_LIMITS.defaultDurationSec;
   const durationSec = clampLtxDuration(requested);
   const frames = ltxFramesForDuration(durationSec);
+  const chunkPlan = planLtxScenes(durationSec);
   return {
     engine: "ltx",
     width,
@@ -437,9 +438,9 @@ export function planLtxVideo(body: {
     durationClamped: requested > LTX_UI_LIMITS.maxDurationSec + 0.05,
     maxDurationAtFps: LTX_UI_LIMITS.maxDurationSec,
     vramRisky:
-      frames > LTX_UI_LIMITS.comfortLength &&
+      chunkPlan.maxPerChunk > LTX_UI_LIMITS.comfortLength &&
       width * height > LTX_UI_LIMITS.comfortPixels,
-    chunkPlan: singleChunkPlan(frames, fps),
+    chunkPlan,
     hasAudio: true,
   };
 }
@@ -468,7 +469,11 @@ function orientedSize(
  * Gemma 4 12B jako tekst, opcjonalnie rozpisanie promptu przez Gemma 4 E2B.
  * Wyjście: SaveVideo (mp4 z audio) jako studio/video-ltx-c0.
  */
-function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
+function buildLtxVideoWorkflow(
+  body: GenerateBody,
+  sceneSec?: number,
+  prefix = "studio/video-ltx-c0"
+): WorkflowGraph {
   const plan = planLtxVideo({
     ...orientedSize("ltx", body),
     durationSec: body.durationSec,
@@ -482,13 +487,93 @@ function buildLtxVideoWorkflow(body: GenerateBody): WorkflowGraph {
     SEED: resolveSeed(body.seed),
     WIDTH: plan.width,
     HEIGHT: plan.height,
-    DURATION: plan.durationSec,
+    DURATION: Math.min(sceneSec ?? plan.durationSec, LTX_UI_LIMITS.singlePassSec),
     IMAGE: startImage ? imageBasename(startImage) : "",
-    PREFIX: `studio/video-ltx-c${body.ltxChunkIndex ?? 0}`,
+    PREFIX: prefix,
     UPSAMPLE: body.upsample !== false && !isLtxScript(body.prompt),
   });
   if (!startImage) removeLtxStartImage(graph);
   return graph;
+}
+
+/** W to miejsce worker na Legionie wpisuje plik poprzedniej sceny. */
+export const LTX_PREVIOUS_CLIP = "{{PREVIOUS_CLIP}}";
+
+/**
+ * Długi film LTX-2.5: gotowe grafy wszystkich scen. Worker na Legionie zleca je po kolei
+ * i skleja wynik (scripts/legion/aigen-queue-worker.py), więc graf jest opisany tylko tutaj.
+ */
+export function buildLtxSceneWorkflows(body: GenerateBody, prompts: string[]): WorkflowGraph[] {
+  const { chunks } = planLtxScenes(body.durationSec);
+  if (prompts.length !== chunks.length) {
+    throw new Error(`Film ma ${chunks.length} sceny, a opisów jest ${prompts.length}.`);
+  }
+  const seed = resolveSeed(body.seed);
+  return chunks.map((chunk, i) => {
+    const graph = buildLtxVideoWorkflow(
+      {
+        ...body,
+        prompt: prompts[i]!,
+        seed: (seed + i) % 2_147_483_647,
+        // Zastępnik, żeby zostały węzły obrazu: podłącza je continueLtxScene.
+        startImage: i === 0 ? body.startImage : "poprzednia-scena.png",
+      },
+      ltxChunkSeconds(chunk),
+      `studio/ltx-scene-c${i}`
+    );
+    if (i > 0) continueLtxScene(graph, chunks[i - 1]!.length, chunk.length);
+    return graph;
+  });
+}
+
+/** Scena zaczyna się od ostatniej sekundy obrazu i dźwięku poprzedniej, zostawionej bez zmian. */
+function continueLtxScene(graph: WorkflowGraph, previousFrames: number, frames: number): void {
+  const fps = LTX_UI_LIMITS.defaultFps;
+  const from = previousFrames - LTX_SCENE_OVERLAP;
+  const node = (class_type: string, inputs: Record<string, unknown>) => ({ class_type, inputs });
+  const keepAudio = (audio_latent: unknown, max_length: "pad" | "partial") =>
+    node("LTXVAudioVideoMask", {
+      video_fps: fps,
+      video_start_time: 0,
+      video_end_time: frames / fps,
+      audio_start_time: LTX_SCENE_OVERLAP / fps,
+      audio_end_time: frames / fps,
+      max_length,
+      existing_mask_mode: "overwrite",
+      audio_latent,
+    });
+
+  for (const id of ["395", "398:351", "398:350"]) delete graph[id];
+  graph["prev:file"] = node("LoadVideo", { file: LTX_PREVIOUS_CLIP });
+  graph["prev:parts"] = node("GetVideoComponents", { video: ["prev:file", 0] });
+  graph["prev:tail"] = node("ImageFromBatch", {
+    image: ["prev:parts", 0],
+    batch_index: from,
+    length: LTX_SCENE_OVERLAP,
+  });
+  graph["prev:last"] = node("ImageFromBatch", {
+    image: ["prev:parts", 0],
+    batch_index: previousFrames - 1,
+    length: 1,
+  });
+  // Model rozwijający opis widzi, na czym skończyła się poprzednia scena.
+  graph["398:380"].inputs.image = ["prev:last", 0];
+  for (const id of ["398:357", "398:349"]) {
+    Object.assign(graph[id].inputs, { image: ["prev:tail", 0], strength: 1 });
+  }
+  graph["prev:sound"] = node("TrimAudioDuration", {
+    audio: ["prev:parts", 1],
+    start_index: from / fps,
+    duration: LTX_SCENE_OVERLAP / fps,
+  });
+  graph["prev:latent"] = node("LTXVAudioVAEEncode", {
+    audio: ["prev:sound", 0],
+    audio_vae: ["398:386", 0],
+  });
+  graph["prev:mask1"] = keepAudio(["prev:latent", 0], "pad");
+  graph["398:377"].inputs.audio_latent = ["prev:mask1", 1];
+  graph["prev:mask2"] = keepAudio(["398:367", 1], "partial");
+  graph["398:340"].inputs.audio_latent = ["prev:mask2", 1];
 }
 
 /** Tekst → wideo: te same wagi i etapy, ale latenty idą do próbkowania bez pierwszej klatki. */

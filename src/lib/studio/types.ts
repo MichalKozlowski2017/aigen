@@ -21,6 +21,8 @@ export type Recipe = {
   /** Prompt tak, jak wpisał go użytkownik (bez stylów i tłumaczenia). */
   prompt: string;
   negativePrompt?: string;
+  /** Opisy scen 2…N długiego filmu LTX-2.5. */
+  scenes?: string[];
   width?: number;
   height?: number;
   seed?: number;
