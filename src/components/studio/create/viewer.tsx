@@ -20,13 +20,12 @@ import {
   itemUrl,
   ratioLabel,
   styleLabels,
-  type StudioItem,
-} from "./media";
+  type StudioItem, itemThumb } from "./media";
 
 const ZOOMS = [0.5, 1, 2, 4];
 
 /** Obraz z powiększeniem: klik przełącza dopasowanie i 100%, przeciąganie przesuwa. */
-function ZoomImage({ src, alt }: { src: string; alt: string }) {
+function ZoomImage({ src, thumb, alt }: { src: string; thumb?: string; alt: string }) {
   const [zoom, setZoom] = useState<number | null>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -80,7 +79,7 @@ function ZoomImage({ src, alt }: { src: string; alt: string }) {
     <>
       <div
         ref={boxRef}
-        className={`thin-scroll flex h-full w-full overflow-auto ${
+        className={`thin-scroll relative flex h-full w-full overflow-auto ${
           zoom == null ? "cursor-zoom-in" : "cursor-grab active:cursor-grabbing"
         }`}
         onPointerDown={(e) => {
@@ -119,6 +118,16 @@ function ZoomImage({ src, alt }: { src: string; alt: string }) {
           setZoom((z) => (z == null ? 1 : null));
         }}
       >
+        {/* Miniatura od razu, zanim dojedzie pełny plik. */}
+        {!natural && thumb && thumb !== src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={thumb}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain opacity-70"
+          />
+        ) : null}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={src}
@@ -127,7 +136,7 @@ function ZoomImage({ src, alt }: { src: string; alt: string }) {
           onLoad={(e) =>
             setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
           }
-          className={`anim-fade m-auto select-none ${
+          className={`anim-fade relative m-auto select-none ${
             zoom == null ? "max-h-full max-w-full object-contain" : "max-w-none"
           }`}
           style={zoom != null && natural ? { width: natural.w * zoom } : undefined}
@@ -283,7 +292,7 @@ export function Viewer({
                 />
               </div>
             ) : (
-              <ZoomImage key={item.id} src={itemUrl(item)} alt={recipe?.prompt ?? "Obraz"} />
+              <ZoomImage key={item.id} src={itemUrl(item)} thumb={itemThumb(item)} alt={recipe?.prompt ?? "Obraz"} />
             )}
             <button
               type="button"

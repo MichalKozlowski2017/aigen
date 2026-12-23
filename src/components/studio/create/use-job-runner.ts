@@ -610,9 +610,9 @@ export function phaseLabel(run: Run, kind: "image" | "video"): string {
       return "Wygładzam ruch";
     case "upscale":
       return "Powiększam film";
-    case "running":
-      return `${chunk}Pracuję`;
-    default:
-      return run.status === "queued" ? "Zaraz zaczynam" : `${chunk}Pracuję`;
+    default: {
+      if (run.status === "queued") return "Zaraz zaczynam";
+      return `${chunk}${kind === "image" ? "Wywołuję obraz" : "Tworzę film"}`;
+    }
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { IconPlay } from "../ui/icons";
+import { VideoFrame } from "../ui/video-frame";
 import { itemThumb, itemUrl, type StudioItem } from "./media";
 
 /** Numer klatki z nazwy pliku: „txt2img-flux3_00027_.png” → „27”. */
@@ -75,14 +76,7 @@ export function Filmstrip({
               >
                 {item.kind === "video" ? (
                   <>
-                    <video
-                      src={`${itemUrl(item)}#t=0.1`}
-                      preload="metadata"
-                      muted
-                      playsInline
-                      tabIndex={-1}
-                      className="h-full w-full object-cover"
-                    />
+                    <VideoFrame url={itemUrl(item)} />
                     <span className="absolute inset-0 flex items-center justify-center text-white drop-shadow">
                       <IconPlay width={16} height={16} />
                     </span>

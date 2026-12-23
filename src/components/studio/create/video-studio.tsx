@@ -212,7 +212,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
   const [form, setForm] = useState<VideoForm>(() => {
     const stored = loadForm();
-    return bootRecipe ? formFromRecipe(bootRecipe.recipe, stored, bootRecipe.mode !== "new") : stored;
+    return bootRecipe ? formFromRecipe(bootRecipe.recipe, stored, bootRecipe.mode === "fill") : stored;
   });
   const patch = useCallback((p: Partial<VideoForm>) => setForm((f) => ({ ...f, ...p })), []);
   useEffect(() => {
@@ -567,7 +567,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
       if (bootRecipe && bootRecipe.mode !== "fill") {
         const same = bootRecipe.mode === "same";
         generate(
-          formFromRecipe(bootRecipe.recipe, loadForm(), same),
+          formFromRecipe(bootRecipe.recipe, loadForm(), false),
           startFromRecipe(bootRecipe.recipe),
           orientationFromRecipe(bootRecipe.recipe) ?? readOrientation(),
           same ? (bootRecipe.recipe.seed ?? -1) : -1
@@ -615,7 +615,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
   }
 
   function runFromRecipe(recipe: Recipe, sameSeed: boolean) {
-    const applied = applyRecipe(recipe, sameSeed);
+    const applied = applyRecipe(recipe, false);
     generate(
       applied.nextForm,
       applied.nextStart,
@@ -1073,7 +1073,9 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
     </div>
   );
 
-  const summary = `${resolved === "portrait" ? "Pion" : "Poziom"} · ${String(form.durationSec).replace(".", ",")} s`;
+  const summary = `${resolved === "portrait" ? "Pion" : "Poziom"} · ${String(form.durationSec).replace(".", ",")} s${
+    form.seedLocked && form.seed ? " · stały seed" : ""
+  }`;
 
   return (
     <>

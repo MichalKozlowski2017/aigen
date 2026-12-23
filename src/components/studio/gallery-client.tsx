@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { GalleryItem, Recipe } from "@/lib/studio/types";
 import { pageForKind, sendHandoff } from "./create/handoff";
 import { downloadMedia, galleryToStudioItem, itemUrl, type StudioItem } from "./create/media";
 import { Viewer } from "./create/viewer";
 import { Segmented } from "./ui/controls";
 import { IconPlay } from "./ui/icons";
+import { VideoFrame } from "./ui/video-frame";
 
 const PAGE = 60;
 /** Serwer nie przyjmuje większego przesunięcia. */
@@ -53,41 +54,9 @@ function dayLabel(key: string, todayKey: string, yesterdayKey: string): string {
 
 /** Kadr filmu: wczytujemy sam początek pliku, i to dopiero gdy kafelek wchodzi w ekran. */
 function VideoTile({ url }: { url: string }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [near, setNear] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || near) return;
-    if (typeof IntersectionObserver === "undefined") {
-      const id = window.setTimeout(() => setNear(true), 0);
-      return () => window.clearTimeout(id);
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setNear(true);
-          io.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [near]);
-
   return (
-    <div ref={ref} className="relative h-full w-full">
-      {near ? (
-        <video
-          src={`${url}#t=0.1`}
-          preload="metadata"
-          muted
-          playsInline
-          tabIndex={-1}
-          className="h-full w-full object-cover"
-        />
-      ) : null}
+    <div className="relative h-full w-full">
+      <VideoFrame url={url} />
       <span className="absolute bottom-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white">
         <IconPlay width={12} height={12} />
       </span>

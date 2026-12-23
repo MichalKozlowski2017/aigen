@@ -205,7 +205,7 @@ export function ImageStudio({
   const [boot] = useState(() => peekHandoff("recipe", "image"));
   const [form, setForm] = useState<ImageForm>(() => {
     const stored = loadForm(resolveImageEngine(defaultModel));
-    return boot ? formFromRecipe(boot.recipe, stored, boot.mode !== "new") : stored;
+    return boot ? formFromRecipe(boot.recipe, stored, boot.mode === "fill") : stored;
   });
   const patch = useCallback((p: Partial<ImageForm>) => setForm((f) => ({ ...f, ...p })), []);
 
@@ -329,7 +329,7 @@ export function ImageStudio({
       clearHandoff();
       if (boot.mode === "fill") return;
       const same = boot.mode === "same";
-      const next = formFromRecipe(boot.recipe, loadForm(resolveImageEngine(defaultModel)), same);
+      const next = formFromRecipe(boot.recipe, loadForm(resolveImageEngine(defaultModel)), false);
       generate(next, same ? (boot.recipe.seed ?? -1) : -1);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -361,7 +361,8 @@ export function ImageStudio({
 
   const runFromRecipe = useCallback(
     (recipe: Recipe, sameSeed: boolean) => {
-      const next = formFromRecipe(recipe, form, sameSeed);
+      // Seed idzie tylko do tego jednego zadania; formularz zostaje na „za każdym razem inny”.
+      const next = formFromRecipe(recipe, form, false);
       setForm(next);
       setViewerId(null);
       generate(next, sameSeed ? (recipe.seed ?? -1) : -1);
@@ -708,6 +709,7 @@ export function ImageStudio({
       : styleCount > 1
         ? `${styleCount} style`
         : null,
+    form.seedLocked && form.seed ? "stały seed" : null,
   ]
     .filter(Boolean)
     .join(" · ");

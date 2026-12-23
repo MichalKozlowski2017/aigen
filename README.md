@@ -30,7 +30,7 @@ npm ci
 COMFYUI_URL=http://legion-michala:8188 npm run dev
 ```
 
-Otwórz [http://localhost:3000](http://localhost:3000). Pulpit pokazuje, czy ComfyUI odpowiada.
+Otwórz [http://localhost:3000](http://localhost:3000). Start to ekran tworzenia obrazu; stan laptopa i modeli jest w Ustawieniach.
 
 ## Vercel + Tailscale Funnel + Legion
 
