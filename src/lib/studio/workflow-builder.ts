@@ -75,6 +75,7 @@ export {
   WAN_CHUNK_PREFERRED_FAST,
   WAN_CHUNK_LENGTH_OPTIONS,
   LTX_UI_LIMITS,
+  ltxEstimateMinutes,
   clampLtxDuration,
   ltxFramesForDuration,
   snapLtxSize,
@@ -408,7 +409,7 @@ export function planWanVideo(body: {
 }
 
 /**
- * LTX-2.5: jedno przejście, 24 fps, pełne sekundy 1–10 (klatki = 24·s + 1),
+ * LTX-2.5: jedno przejście, 24 fps, pełne sekundy 1–30 (klatki = 24·s + 1),
  * wymiary co 64 px. Plan zawsze ma jeden odcinek.
  */
 export function planLtxVideo(body: {
