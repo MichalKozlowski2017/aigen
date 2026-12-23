@@ -389,7 +389,7 @@ export function Viewer({
                       <dd className="tnum select-all font-mono text-xs leading-6">{recipe.seed}</dd>
                     </>
                   ) : null}
-                  {recipe.negativePrompt ? (
+                  {recipe.kind === "image" && recipe.negativePrompt ? (
                     <>
                       <dt className="text-ink-2">Bez</dt>
                       <dd className="break-words">{recipe.negativePrompt}</dd>
