@@ -7,7 +7,11 @@ export const generateBodySchema = z.object({
   kind: z.enum(["image", "video"]).default("image"),
   prompt: z.string().min(1).max(4000),
   negativePrompt: z.string().max(4000).optional().default(""),
-  model: z.string().min(1).max(260).optional(),
+  /** Silnik obrazu. Formularz wideo go nie ma, więc puste = brak wyboru. */
+  model: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).max(260).optional()
+  ),
   width: z.number().int().min(256).max(IMAGE_DIMENSION_MAX).optional(),
   height: z.number().int().min(256).max(IMAGE_DIMENSION_MAX).optional(),
   seed: z.number().int().min(-1).max(2_147_483_647).optional(),
