@@ -8,8 +8,9 @@ import {
 import { ensureStartImageInComfyInput } from "@/lib/studio/ensure-start-image";
 import { preparePromptForModel } from "@/lib/studio/prompt-boost";
 import { resolveImageEngine } from "@/lib/studio/image-engines";
+import { buildRecipe } from "@/lib/studio/recipe";
 import { generateBodySchema } from "@/lib/studio/schemas";
-import { buildWorkflow, planVideo } from "@/lib/studio/workflow-builder";
+import { buildWorkflow, planVideo, resolveSeed } from "@/lib/studio/workflow-builder";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -77,8 +78,10 @@ export async function POST(request: Request) {
       styles: parsed.data.styles,
     });
 
+    const seed = resolveSeed(parsed.data.seed);
     const bodyForComfy = {
       ...parsed.data,
+      seed,
       prompt: boost.modelPrompt,
       negativePrompt: boost.modelNegative,
       startImage,
@@ -89,7 +92,11 @@ export async function POST(request: Request) {
 
     const { workflow, template, engine, warnings: wfWarnings } =
       await buildWorkflow(bodyForComfy);
-    const result = await enqueuePrompt(workflow);
+    const result = await enqueuePrompt(
+      workflow,
+      undefined,
+      buildRecipe({ ...parsed.data, seed, startImage }, engine)
+    );
     const boostWarnings = [
       ...boost.warnings,
       ...(wfWarnings ?? []),
@@ -98,6 +105,7 @@ export async function POST(request: Request) {
       ok: true,
       promptId: result.promptId,
       number: result.number,
+      seed,
       template,
       engine,
       kind: parsed.data.kind,

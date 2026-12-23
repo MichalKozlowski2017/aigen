@@ -7,7 +7,8 @@
 import { generateBodySchema } from "../src/lib/studio/schemas";
 import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
 import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
-import { togglePromptStyle } from "../src/lib/studio/prompt-styles";
+import { buildRecipe, recipeFromBytes } from "../src/lib/studio/recipe";
+import { splitPromptStyles, togglePromptStyle } from "../src/lib/studio/prompt-styles";
 import { buildWorkflow, planVideo } from "../src/lib/studio/workflow-builder";
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -62,6 +63,8 @@ async function main(): Promise<void> {
 
   const styled = await preparePromptForModel({ prompt: "a horse.", engine: "flux3", styles: ["natural-skin", "photoreal"] });
   assert(/^Photographic style: unretouched .*; skin .*\. Scene: a horse\.$/.test(styled.modelPrompt), "styles: apply");
+  const split = splitPromptStyles(styled.modelPrompt);
+  assert(split.prompt === "a horse." && split.styles.join() === "photoreal,natural-skin", "styles: rozdzielenie");
   const phone = await preparePromptForModel({
     prompt: "A cinematic portrait of a couple; photo taken with a Sony A7IV 85mm f/1.8 camera; shallow depth of field, hyper-detailed.",
     engine: "flux3",
@@ -92,6 +95,16 @@ async function main(): Promise<void> {
     const parsed = generateBodySchema.safeParse({ kind: "video", prompt: "a horse", model: "", videoEngine, startImage: "kon.png" });
     assert(parsed.success && parsed.data.model === undefined, `${videoEngine}: pusty model`);
   }
+
+  const recipe = buildRecipe(
+    { kind: "image", prompt: 'kot {na} "dachu" \\ i pies', seed: 5, width: 1024, height: 1024, styles: ["photoreal"] },
+    "flux3"
+  );
+  const ascii = JSON.stringify(recipe).replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const back = recipeFromBytes(`\x89PNG prompt\0{"1": {"inputs": {}}}....aigen\0${ascii}IDAT`);
+  assert(back?.prompt === recipe.prompt && back.seed === 5 && back.styles[0] === "photoreal", "recipe: odczyt z metadanych");
+  const old = recipeFromBytes(`xx${JSON.stringify(flux3).replace(/":/g, '": ')}yy`);
+  assert(old?.prompt === "a horse" && old.width === 1536 && old.partial, "recipe: odczyt ze starego pliku");
 
   const ltx = (await buildWorkflow(generateBodySchema.parse(cases[5]))).workflow;
   assert(ltx["398:362"].inputs.value === 4, "ltx: duration");

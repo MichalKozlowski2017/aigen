@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireStudioApiAuth } from "@/lib/studio/api-auth";
 import { listGallery } from "@/lib/studio/gallery";
+import { listRecentJobs, syncJobsToGallery } from "@/lib/studio/recent-jobs";
 import { galleryQuerySchema } from "@/lib/studio/schemas";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,13 @@ export async function GET(request: Request) {
       { ok: false, error: "Nieprawidłowe parametry" },
       { status: 400 }
     );
+  }
+
+  // Pierwsza strona: dołóż wyniki zadań, których przeglądarka nie doczekała.
+  if (!parsed.data.offset) {
+    await listRecentJobs()
+      .then(syncJobsToGallery)
+      .catch(() => undefined);
   }
 
   const result = await listGallery(parsed.data);

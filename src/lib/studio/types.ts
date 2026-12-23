@@ -1,3 +1,5 @@
+import type { PromptStyleId } from "./prompt-styles";
+
 export type ComfyHealth = {
   online: boolean;
   url: string;
@@ -10,6 +12,31 @@ export type ComfyHealth = {
 
 export type GenerateKind = "image" | "video";
 
+/** Ustawienia, z których powstał plik (patrz recipe.ts). */
+export type Recipe = {
+  aigenRecipe: 1;
+  kind: GenerateKind;
+  /** flux3 | moss | flux2 | ltx | wan */
+  engine: string;
+  /** Prompt tak, jak wpisał go użytkownik (bez stylów i tłumaczenia). */
+  prompt: string;
+  negativePrompt?: string;
+  width?: number;
+  height?: number;
+  seed?: number;
+  batch?: number;
+  steps?: number;
+  cfg?: number;
+  upsample?: boolean;
+  styles: PromptStyleId[];
+  durationSec?: number;
+  fps?: number;
+  orientation?: string;
+  startImage?: string;
+  /** Odtworzony ze starego pliku: prompt może być już po tłumaczeniu, a słowa sprzeczne ze stylem usunięte. */
+  partial?: boolean;
+};
+
 export type GalleryItem = {
   id: string;
   name: string;
@@ -19,6 +46,8 @@ export type GalleryItem = {
   sizeBytes: number;
   mtimeMs: number;
   url: string;
+  /** Lekki podgląd WebP (tylko obrazy z Comfy). */
+  thumbUrl?: string;
   /** Skąd pochodzi wpis: lokalny OUTPUT_DIR albo historia/output Comfy przez tunel. */
   source?: "local" | "comfy";
   /** Pola Comfy /view — do ponownego użycia (np. start frame w wideo). */

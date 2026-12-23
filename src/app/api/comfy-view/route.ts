@@ -29,7 +29,8 @@ export async function GET(request: Request) {
     url.searchParams.get("type") ?? "output"
   );
 
-  const range = request.headers.get("range");
+  const preview = url.searchParams.get("preview") === "1";
+  const range = preview ? null : request.headers.get("range");
   const base = (await getComfyUrlAsync()).replace(/\/$/, "");
   const candidates = comfyViewSubfolderFallbacks(normalized.subfolder);
 
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
         filename: normalized.filename,
         subfolder: sub,
         type: normalized.type,
+        ...(preview ? { preview: "webp;75" } : {}),
       });
       const headers = new Headers();
       if (range) headers.set("Range", range);
@@ -81,7 +83,10 @@ export async function GET(request: Request) {
       const out = new Headers();
       out.set("Content-Type", contentType);
       out.set("Accept-Ranges", "bytes");
-      out.set("Cache-Control", "private, max-age=60");
+      out.set(
+        "Cache-Control",
+        preview ? "private, max-age=604800" : "private, max-age=60"
+      );
       out.set("X-Comfy-Subfolder", sub);
       out.set(
         "Content-Disposition",

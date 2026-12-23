@@ -157,7 +157,7 @@ function imageBasename(raw: string | undefined): string {
   return v.includes("/") ? v.slice(v.lastIndexOf("/") + 1) : v;
 }
 
-function resolveSeed(seed: number | undefined): number {
+export function resolveSeed(seed: number | undefined): number {
   return seed === undefined || seed < 0
     ? Math.floor(Math.random() * 2_147_483_647)
     : seed;

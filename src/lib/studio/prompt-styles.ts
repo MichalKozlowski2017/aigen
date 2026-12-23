@@ -110,6 +110,21 @@ export function togglePromptStyle(
   return [...current.filter((item) => !excluded.includes(item)), id];
 }
 
+/** Odwraca applyPromptStyles: rozdziela gotowy prompt na style i scenę. */
+export function splitPromptStyles(prompt: string): {
+  prompt: string;
+  styles: PromptStyleId[];
+} {
+  const match = /^Photographic style: ([\s\S]*?)\. Scene: ([\s\S]*)$/.exec(prompt);
+  if (!match) return { prompt, styles: [] };
+  return {
+    prompt: match[2],
+    styles: PROMPT_STYLES.filter((style) => match[1].includes(style.text)).map(
+      (style) => style.id
+    ),
+  };
+}
+
 /** Usuwa określenia i sprząta po nich osierocone przecinki i spacje. */
 function stripTerms(prompt: string, terms: RegExp): string {
   return prompt
