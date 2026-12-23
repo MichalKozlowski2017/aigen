@@ -1,7 +1,8 @@
 /**
  * PL → EN + lekki boost zależny od silnika.
  * FLUX 3 i LTX-2.5 rozpisują prompt same (upsampler w ComfyUI) — dostają tylko tłumaczenie.
- * MOSS / Flux.2: dopisek jakości. Wan 2.2: guard kamery + negatyw Wan.
+ * Obraz: style zaznaczone w panelu (prompt-styles) dochodzą po tłumaczeniu.
+ * MOSS / Flux.2: dopisek jakości, gdy nie wybrano stylu. Wan 2.2: guard kamery + negatyw Wan.
  * Bez płatnego klucza: MyMemory (public). Opcjonalnie LibreTranslate (self-host)
  * lub OpenAI, gdy jest OPENAI_API_KEY. Translate fail → oryginał + warning.
  * Wideo: guard static camera / medium shot + negatyw (hands / zoom / shake).
@@ -11,6 +12,7 @@ import {
   DEFAULT_WAN_NEGATIVE,
   VIDEO_CAMERA_GUARD,
 } from "./defaults";
+import { applyPromptStyles, type PromptStyleId } from "./prompt-styles";
 
 export type PromptBoostKind = "image" | "video";
 
@@ -368,6 +370,8 @@ export type PreparePromptInput = {
   engine?: string;
   /** Czy w ComfyUI działa upsampler promptu (FLUX 3, LTX-2.5). */
   upsample?: boolean;
+  /** Style zaznaczone w panelu Obraz. */
+  styles?: readonly PromptStyleId[];
   /** Wymuś próbę tłumaczenia nawet bez detekcji PL. */
   forceTranslate?: boolean;
 };
@@ -407,7 +411,12 @@ export async function preparePromptForModel(
   const wanStyleVideo = kind === "video" && engine !== "ltx";
 
   let boosted = false;
-  if (!selfDescribing) {
+  const styles = kind === "image" ? (input.styles ?? []) : [];
+  if (styles.length > 0) {
+    const styled = applyPromptStyles(modelPrompt, styles);
+    boosted = styled !== modelPrompt;
+    modelPrompt = styled;
+  } else if (!selfDescribing) {
     const out = appendQualityBoost(modelPrompt, kind);
     modelPrompt = out.text;
     boosted = out.boosted;

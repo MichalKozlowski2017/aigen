@@ -100,7 +100,10 @@ Nie commituj plików `.safetensors` / `.ckpt`.
 | Tryb | Czas na Legionie | Uwagi |
 |------|------------------|-------|
 | FLUX 3, 1024² | ok. 5–20 s | pierwsze zadanie ładuje wagi |
+| FLUX 3, 1536² / 2048×1152 | ok. 20 s | domyślna wielkość „Duży” |
+| FLUX 3, 2048² | ok. 30–35 s | „Bardzo duży” |
 | MOSS, 1024² | ok. 15–20 s | |
+| MOSS, 1536² | ok. 40 s | |
 | Flux.2 Dev, 1024² | ok. 1 min | |
 | LTX-2.5, 1152×768, 4–5 s | ok. 1–1,5 min | z dźwiękiem; do 10 s (241 klatek) jednym przejściem, powyżej 121 klatek przy 1152×768 rośnie ryzyko braku VRAM |
 | Wan 2.2, 832×480, 81 klatek | ok. 1,5–2 min | dłuższe filmy w odcinkach po 81 klatek |

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { IMAGE_DIMENSION_MAX } from "./image-presets";
+import { PROMPT_STYLE_IDS } from "./prompt-styles";
 import { VIDEO_ENGINE_IDS } from "./video-engines";
 
 export const generateBodySchema = z.object({
@@ -6,8 +8,8 @@ export const generateBodySchema = z.object({
   prompt: z.string().min(1).max(4000),
   negativePrompt: z.string().max(4000).optional().default(""),
   model: z.string().min(1).max(260).optional(),
-  width: z.number().int().min(256).max(2048).optional(),
-  height: z.number().int().min(256).max(2048).optional(),
+  width: z.number().int().min(256).max(IMAGE_DIMENSION_MAX).optional(),
+  height: z.number().int().min(256).max(IMAGE_DIMENSION_MAX).optional(),
   seed: z.number().int().min(-1).max(2_147_483_647).optional(),
   batch: z.number().int().min(1).max(4).optional().default(1),
   steps: z.number().int().min(1).max(60).optional(),
@@ -30,6 +32,8 @@ export const generateBodySchema = z.object({
    * i LTX-2.5 (Gemma 4 E2B). Domyślnie włączone.
    */
   upsample: z.boolean().optional().default(true),
+  /** Style dopisywane do prompta obrazu (fotorealizm itd.). */
+  styles: z.array(z.enum(PROMPT_STYLE_IDS)).optional().default([]),
   /**
    * Silnik wideo: ltx | wan. Nieznana wartość (np. dawny silnik zapisany w przeglądarce)
    * jest pomijana, wtedy obowiązuje domyślny LTX-2.5.

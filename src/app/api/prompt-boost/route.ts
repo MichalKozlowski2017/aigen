@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStudioApiAuth } from "@/lib/studio/api-auth";
 import { preparePromptForModel } from "@/lib/studio/prompt-boost";
+import { PROMPT_STYLE_IDS } from "@/lib/studio/prompt-styles";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ const bodySchema = z.object({
   /** flux3 | moss | flux2 | ltx | wan */
   engine: z.string().max(40).optional(),
   upsample: z.boolean().optional(),
+  styles: z.array(z.enum(PROMPT_STYLE_IDS)).optional(),
 });
 
 /** Podgląd / przygotowanie promptu PL→EN bez kolejkowania Comfy. */
@@ -48,6 +50,7 @@ export async function POST(request: Request) {
     kind: parsed.data.kind,
     engine: parsed.data.engine,
     upsample: parsed.data.upsample,
+    styles: parsed.data.styles,
   });
 
   return NextResponse.json({ ok: true, ...result });
