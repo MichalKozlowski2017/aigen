@@ -191,7 +191,7 @@ function startPreviewUrl(start: StartImage | null): string | null {
   });
 }
 
-export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
+export function VideoStudio() {
   const isDesktop = useIsDesktop();
   const uid = useId();
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -262,7 +262,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
     [addFront, refresh]
   );
 
-  const runner = useJobRunner({ kind: "video", comfyUrl, onFinished });
+  const runner = useJobRunner({ kind: "video", onFinished });
   const { run, start: startJob, adopt, setNote, setError: setRunError } = runner;
   const busy = run !== null;
 
@@ -480,7 +480,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
       setWatchRun(true);
       setComparing(false);
-      void startJob(draft, async () => {
+      void startJob(draft, async (clientId) => {
         // Wan dłuższy niż jeden odcinek albo z obróbką: prowadzi go serwer.
         if (usePipeline) {
           const res = await fetch("/api/video/pipeline", {
@@ -488,6 +488,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               ...base,
+              clientId,
               durationSec: f.durationSec,
               fps: snapWanFps(f.fps),
               startImage: startName,
@@ -515,6 +516,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
         const body: Record<string, unknown> = {
           ...base,
+          clientId,
           durationSec,
           fps,
           videoEngine: f.engine,
@@ -1012,6 +1014,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
       <Stage
         kind="video"
         run={showRun}
+        view={runner.view}
         elapsedMs={runner.elapsedMs}
         item={current}
         compare={compareItem}

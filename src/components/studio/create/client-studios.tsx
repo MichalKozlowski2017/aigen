@@ -13,6 +13,6 @@ export function ImageStudioClient(props: React.ComponentProps<typeof ImageStudio
   return useIsClient() ? <ImageStudio {...props} /> : <StudioSkeleton />;
 }
 
-export function VideoStudioClient(props: React.ComponentProps<typeof VideoStudio>) {
-  return useIsClient() ? <VideoStudio {...props} /> : <StudioSkeleton />;
+export function VideoStudioClient() {
+  return useIsClient() ? <VideoStudio /> : <StudioSkeleton />;
 }

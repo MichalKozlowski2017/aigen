@@ -40,7 +40,7 @@ Panel działa na **Vercel**, a ComfyUI na **Legionie**. Łączy je **Tailscale F
 2. Funnel ustawia się raz, np. `tailscale funnel --bg --set-path /<sekretna-ścieżka> http://127.0.0.1:8188`. Adres nie zmienia się po restarcie.
 3. W Vercel ustaw `COMFYUI_URL` (pełny adres razem ze ścieżką, bez ukośnika na końcu) i `STUDIO_PASSWORD`. **Nie** ustawiaj `COMFYUI_MODELS_DIR` ani `COMFYUI_OUTPUT_DIR`: panel czyta modele (`/models/…`) i galerię (indeks `aigen-gallery-index.json` + historia) przez Funnel.
 
-Panel dokleja ścieżkę z `COMFYUI_URL` do każdego wywołania (HTTP i WebSocket postępu). W Ustawieniach adres jest pokazany bez ścieżki.
+Panel dokleja ścieżkę z `COMFYUI_URL` do każdego wywołania (HTTP i WebSocket postępu). Postęp idzie przez serwer (`/api/jobs/live`): ComfyUI wysyła kroki tylko do klienta, który zlecił zadanie, a przeglądarce z innej domeny odmawia. Zmierzone czasy etapów leżą na Legionie w `/userdata/aigen-timings.json` i z nich panel liczy, ile zostało. W Ustawieniach adres jest pokazany bez ścieżki.
 
 ## Zmienne środowiskowe
 
@@ -62,6 +62,7 @@ Panel dokleja ścieżkę z `COMFYUI_URL` do każdego wywołania (HTTP i WebSocke
 | `npm run build` | Build produkcyjny |
 | `npm run start` | Uruchomienie po buildzie |
 | `npm run lint` | ESLint |
+| `npm run smoke:timeline` | Sprawdza liczenie postępu i czasu ze zdarzeń ComfyUI (bez GPU) |
 | `npm run smoke:workflows` | Buduje grafy wszystkich silników i sprawdza parametry (bez GPU) |
 
 Nie commituj plików `.safetensors` / `.ckpt`.

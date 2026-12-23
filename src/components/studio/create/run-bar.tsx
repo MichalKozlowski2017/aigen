@@ -2,7 +2,7 @@
 
 import { IconStop } from "../ui/icons";
 import { formatElapsed } from "./media";
-import { phaseLabel, type ErrorDetail, type JobRunner } from "./use-job-runner";
+import { phaseLabel, remainingLabel, type ErrorDetail, type JobRunner } from "./use-job-runner";
 
 export function ErrorBox({ error, onClose }: { error: ErrorDetail; onClose?: () => void }) {
   return (
@@ -71,9 +71,10 @@ export function RunBar({
   leading?: React.ReactNode;
   showShortcut?: boolean;
 }) {
-  const { run, elapsedMs, error, warning, note } = runner;
-  const percent = run?.progress?.percent ?? null;
-  const phase = run ? phaseLabel(run, kind) : "";
+  const { run, view, elapsedMs, error, warning, note } = runner;
+  const percent = view?.percent ?? null;
+  const phase = run ? phaseLabel(run, view) : "";
+  const remaining = remainingLabel(view);
   // Czytnik ekranu słyszy zmianę etapu, nie każdy krok.
   const announced = phase.replace(/ · krok.*$/, "");
 
@@ -103,7 +104,7 @@ export function RunBar({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={percent ?? undefined}
-              aria-valuetext={percent != null ? `${phase}, ${percent}%` : phase}
+              aria-valuetext={[phase, percent != null ? `${percent}%` : null, remaining].filter(Boolean).join(", ")}
               className="relative flex min-h-12 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-lg border border-line-strong bg-surface px-3 text-sm"
             >
               <span className="truncate font-medium">{phase}</span>

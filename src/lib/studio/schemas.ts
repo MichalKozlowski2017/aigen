@@ -3,6 +3,9 @@ import { IMAGE_DIMENSION_MAX } from "./image-presets";
 import { PROMPT_STYLE_IDS } from "./prompt-styles";
 import { VIDEO_ENGINE_IDS } from "./video-engines";
 
+/** Pod tym identyfikatorem przeglądarka nasłuchuje postępu swojego zadania. */
+export const CLIENT_ID_PATTERN = /^aigen-[a-z0-9-]{8,64}$/;
+
 export const generateBodySchema = z.object({
   kind: z.enum(["image", "video"]).default("image"),
   prompt: z.string().min(1).max(4000),
@@ -65,6 +68,7 @@ export const generateBodySchema = z.object({
   orientation: z.enum(["auto", "portrait", "landscape"]).optional(),
   /** Zapisz ostatnią klatkę (SaveImage) do kontynuacji chunków */
   ltxSaveTail: z.boolean().optional().default(false),
+  clientId: z.string().regex(CLIENT_ID_PATTERN).optional(),
   /** Indeks chunka (prefix plików) */
   ltxChunkIndex: z.number().int().min(0).max(64).optional(),
 });

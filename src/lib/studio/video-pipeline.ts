@@ -20,7 +20,6 @@ import {
 import {
   engineLabelFromId,
   formatPolishPhase,
-  percentForStage,
 } from "./comfy-progress";
 import { ensureStartImageInComfyInput } from "./ensure-start-image";
 import { recordGalleryOutputs } from "./gallery-index";
@@ -341,7 +340,7 @@ async function enqueueChunk(
       ...wfWarnings,
     ];
   }
-  const result = await enqueuePrompt(workflow, `aigen-pipe-${state.id}`);
+  const result = await enqueuePrompt(workflow, state.body.clientId ?? `aigen-pipe-${state.id}`);
 
   state.cursorStart = ensured.startImage;
   state.chunkIndex = chunkIndex;
@@ -351,8 +350,6 @@ async function enqueueChunk(
   const displayChunk = chunkIndex + 1;
   const chunkTotal = state.plan.chunkCount;
   state.progress = emptyProgress({
-    // Start chunka — niski % w paśmie chunka, nie fake 25 całego joba
-    percent: Math.round((chunkIndex / chunkTotal) * 90 + 1),
     stage: "loading",
     phase: formatPolishPhase({
       stage: "loading",
@@ -375,21 +372,10 @@ function mapChunkProgress(
   const chunkIdx = state.chunkIndex;
   const n = state.plan.chunkCount;
   const chunkIndex = chunkIdx + 1;
-  const base = (chunkIdx / n) * 90;
-  const span = 90 / n;
   const engineLabel = engineLabelFromId(state.engine);
-  const localPct =
-    typeof job.progress.percent === "number" ? job.progress.percent : null;
-  // Bez fake 25%: brak % joba → tylko baza chunka (start etapu) albo null
-  const percent =
-    localPct != null
-      ? Math.min(94, Math.round(base + (localPct / 100) * span))
-      : Math.round(base + span * 0.02);
-
   const stage = job.progress.stage ?? "running";
   return emptyProgress({
     ...job.progress,
-    percent,
     stage,
     phase: formatPolishPhase({
       stage,
@@ -628,7 +614,6 @@ async function finishStitch(
   state.currentPromptId = null;
   state.advancingUntil = Date.now() + 180_000;
   state.progress = emptyProgress({
-    percent: percentForStage({ stage: "stitch" }) ?? 92,
     stage: "stitch",
     phase: formatPolishPhase({ stage: "stitch" }),
   });
@@ -663,7 +648,6 @@ async function finishStitch(
     if (wantRife || wantUpscale) {
       const postStage = wantRife ? "rife" : "upscale";
       state.progress = emptyProgress({
-        percent: percentForStage({ stage: postStage }) ?? 96,
         stage: postStage,
         phase: formatPolishPhase({ stage: postStage }),
       });
@@ -820,13 +804,14 @@ export async function startVideoPipeline(
     plan,
     chunkIndex: 0,
     currentPromptId: null,
+    // Bez blokady worker na laptopie widział film bez zlecenia i zlecał 1. odcinek drugi raz.
+    advancingUntil: Date.now() + 120_000,
     clips: [],
     cursorStart: ensured.startImage,
     cursorSource: null,
     outputs: [],
     error: null,
     progress: emptyProgress({
-      percent: 2,
       stage: "queued",
       phase: formatPolishPhase({
         stage: "queued",

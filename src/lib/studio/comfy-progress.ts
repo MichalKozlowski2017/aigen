@@ -1,6 +1,6 @@
 /**
- * Mapa etapów Comfy → % i polskie etykiety.
- * Bez kłamliwego stałego 25% — albo realny step i/N, albo indeterminate + etap.
+ * Etapy Comfy i polskie etykiety dla odpowiedzi API.
+ * Procent i czas liczy timeline.ts z prawdziwych zdarzeń, tu ich nie ma.
  */
 
 export type ProgressStage =
@@ -17,26 +17,6 @@ export type ProgressStage =
   | "fail"
   | "running"
   | "unknown";
-
-/** Wagi etapów w obrębie pojedynczego joba Comfy (0–100). */
-const STAGE_RANGE: Record<
-  ProgressStage,
-  { lo: number; hi: number; indeterminate?: boolean }
-> = {
-  queued: { lo: 2, hi: 8 },
-  loading: { lo: 8, hi: 18, indeterminate: true },
-  prep: { lo: 18, hi: 28, indeterminate: true },
-  sampling: { lo: 28, hi: 84 },
-  vae: { lo: 84, hi: 92, indeterminate: true },
-  saving: { lo: 92, hi: 98, indeterminate: true },
-  stitch: { lo: 92, hi: 96, indeterminate: true },
-  rife: { lo: 96, hi: 99, indeterminate: true },
-  upscale: { lo: 96, hi: 99, indeterminate: true },
-  running: { lo: 10, hi: 20, indeterminate: true },
-  done: { lo: 100, hi: 100 },
-  fail: { lo: 100, hi: 100 },
-  unknown: { lo: 0, hi: 0, indeterminate: true },
-};
 
 const LOADER_TYPES = new Set([
   "UNETLoader",
@@ -232,62 +212,6 @@ export function formatPolishPhase(input: PhaseFormatInput): string {
     default:
       return `${chunkPrefix}Oczekiwanie na status…`;
   }
-}
-
-export type PercentInput = {
-  stage: ProgressStage;
-  step?: number | null;
-  stepMax?: number | null;
-  nodesDone?: number | null;
-  nodesTotal?: number | null;
-  /** Gdy true — wolimy null zamiast sztucznego % w środku etapu. */
-  preferIndeterminate?: boolean;
-};
-
-/**
- * % z mapy etapów. Sampling: interpolacja step/max w zakresie etapu.
- * Bez stepów w sampling/loading → null (indeterminate), nie 25.
- */
-export function percentForStage(input: PercentInput): number | null {
-  const { stage, step, stepMax, nodesDone, nodesTotal, preferIndeterminate } =
-    input;
-  const range = STAGE_RANGE[stage] ?? STAGE_RANGE.unknown;
-
-  if (stage === "done" || stage === "fail") return 100;
-  if (stage === "unknown") return null;
-
-  if (
-    stage === "sampling" &&
-    typeof step === "number" &&
-    typeof stepMax === "number" &&
-    stepMax > 0
-  ) {
-    const t = Math.min(1, Math.max(0, step / stepMax));
-    return Math.round(range.lo + t * (range.hi - range.lo));
-  }
-
-  if (
-    typeof nodesDone === "number" &&
-    typeof nodesTotal === "number" &&
-    nodesTotal > 0 &&
-    (stage === "prep" || stage === "loading" || stage === "running")
-  ) {
-    const t = Math.min(1, Math.max(0, nodesDone / nodesTotal));
-    return Math.round(8 + t * 75);
-  }
-
-  if (range.indeterminate || preferIndeterminate) {
-    // Pokaż dolny próg etapu tylko gdy mamy pewność etapu — inaczej null
-    if (stage === "queued") return range.lo;
-    if (stage === "stitch" || stage === "rife" || stage === "upscale") {
-      return range.lo;
-    }
-    // loading / prep / sampling bez step / vae / saving / running → indeterminate
-    // (UI: pasek pulse + etykieta etapu, bez kłamliwego %)
-    return null;
-  }
-
-  return range.lo;
 }
 
 export function engineLabelFromId(

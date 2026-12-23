@@ -13,13 +13,15 @@ import {
   IconUse,
 } from "../ui/icons";
 import {
+  formatDuration,
   formatElapsed,
   itemUrl,
   recipeFacts,
   styleLabels,
   type StudioItem,
 } from "./media";
-import { phaseLabel, type Run } from "./use-job-runner";
+import type { TimelineView } from "@/lib/studio/timeline";
+import { phaseLabel, remainingLabel, type Run } from "./use-job-runner";
 
 /** Ramka w zadanych proporcjach, wpisana w dostępne miejsce (klasa .fit-frame). */
 export function fitStyle(ratio: number): React.CSSProperties {
@@ -77,18 +79,19 @@ function Media({
 /** Papier w kuwecie: ramka w proporcjach przyszłego obrazu i postęp w jej środku. */
 function Developing({
   run,
-  kind,
+  view,
   elapsedMs,
   ratio,
   backdrop,
 }: {
   run: Run;
-  kind: "image" | "video";
+  view: TimelineView | null;
   elapsedMs: number;
   ratio: number;
   backdrop?: React.ReactNode;
 }) {
-  const percent = run.progress?.percent ?? null;
+  const percent = view?.percent ?? null;
+  const remaining = remainingLabel(view);
   return (
     <div
       className="fit-frame relative flex items-center justify-center overflow-hidden rounded-sm border border-line bg-surface"
@@ -107,10 +110,12 @@ function Developing({
         <p className="tnum font-mono text-3xl font-medium">
           {percent != null ? `${percent}%` : formatElapsed(elapsedMs)}
         </p>
-        <p className="mt-1 text-sm">{phaseLabel(run, kind)}</p>
-        {percent != null ? (
-          <p className="tnum mt-0.5 font-mono text-xs text-ink-2">{formatElapsed(elapsedMs)}</p>
-        ) : null}
+        <p className="mt-1 text-sm">{phaseLabel(run, view)}</p>
+        <p className="tnum mt-0.5 text-xs text-ink-2">
+          {[percent != null ? `trwa ${formatElapsed(elapsedMs)}` : null, remaining]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
       </div>
       <div className="absolute inset-x-0 bottom-0 h-1 bg-line" aria-hidden>
         {percent != null ? (
@@ -126,9 +131,53 @@ function Developing({
   );
 }
 
+/** Wszystkie etapy: co już było i ile trwało, co trwa, co zostało. */
+function StageList({ view }: { view: TimelineView }) {
+  return (
+    <ol
+      aria-label="Etapy"
+      className="mx-3 mb-3 grid gap-x-6 text-sm sm:grid-cols-2 lg:mx-6 lg:mb-4 xl:grid-cols-3"
+    >
+      {view.stages.map((s) => {
+        const active = s.status === "active";
+        const typical = s.typicalMs === null ? null : s.typicalMs < 950 ? "<1 s" : `ok. ${formatDuration(s.typicalMs)}`;
+        const time =
+          s.status === "cached"
+            ? "z pamięci"
+            : s.status === "done"
+              ? s.ms !== null
+                ? formatDuration(s.ms)
+                : ""
+              : active
+                ? [s.ms !== null ? formatDuration(s.ms) : null, typical && `z ${typical}`].filter(Boolean).join(" ")
+                : (typical ?? "");
+        return (
+          <li
+            key={s.id}
+            aria-current={active ? "step" : undefined}
+            className={`flex items-baseline gap-2 border-b border-line py-1.5 ${
+              active ? "font-medium" : s.status === "todo" ? "text-ink-2" : ""
+            }`}
+          >
+            <span aria-hidden className="w-4 shrink-0 text-center font-mono text-xs">
+              {active ? "▸" : s.status === "todo" ? "·" : "✓"}
+            </span>
+            <span className="min-w-0 flex-1 truncate">
+              {s.label}
+              {s.stepMax ? <span className="tnum font-mono text-xs"> {s.step}/{s.stepMax}</span> : null}
+            </span>
+            <span className="tnum shrink-0 font-mono text-xs">{time}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export function Stage({
   kind,
   run,
+  view,
   elapsedMs,
   item,
   compare,
@@ -142,6 +191,8 @@ export function Stage({
   kind: "image" | "video";
   /** Pokazywane zadanie w toku (null: pokazujemy wynik). */
   run: Run | null;
+  /** Zmierzone etapy tego zadania. */
+  view: TimelineView | null;
   elapsedMs: number;
   item: StudioItem | null;
   compare: StudioItem | null;
@@ -159,15 +210,18 @@ export function Stage({
 
   if (run) {
     return (
-      <div className={box}>
-        <Developing
-          run={run}
-          kind={kind}
-          elapsedMs={elapsedMs}
-          ratio={ratio}
-          backdrop={runBackdrop}
-        />
-      </div>
+      <>
+        <div className={box}>
+          <Developing
+            run={run}
+            view={view}
+            elapsedMs={elapsedMs}
+            ratio={ratio}
+            backdrop={runBackdrop}
+          />
+        </div>
+        {view ? <StageList view={view} /> : null}
+      </>
     );
   }
 
