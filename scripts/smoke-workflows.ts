@@ -38,6 +38,20 @@ async function main(): Promise<void> {
     out.push({ template, engine, nodes: Object.keys(workflow).length });
   }
 
+  // LTX: rozwinięty opis bez powtórki, długi scenariusz dosłownie.
+  const expanded = (await buildWorkflow(generateBodySchema.parse(cases[5]))).workflow;
+  assert(expanded["398:383"].inputs.value === true, "ltx: krótki opis rozwijany");
+  assert(String(expanded["398:382"].inputs.on_true) === "398:398,0", "ltx: rozwinięcie przechodzi przez ucinanie powtórki");
+  const cut = expanded["398:398"].inputs;
+  const dedupe = (t: string) =>
+    t.replace(new RegExp(String(cut.regex_pattern), "s"), String(cut.replace).replace("\\1", "$1"));
+  const scene = "A medium shot frames two cats standing at a stove. The pan slides away and the cheese lands on the steel.";
+  assert(dedupe(`${scene}${scene.slice(0, 70)}`) === scene, "ltx: powtórka ucięta");
+  assert(dedupe(`${scene}\n\n${scene}`) === scene, "ltx: powtórka po odstępie ucięta");
+  assert(dedupe(scene) === scene, "ltx: opis bez powtórki nietknięty");
+  const script = (await buildWorkflow(generateBodySchema.parse({ ...cases[5], prompt: "0–3s: the cat stirs. ".repeat(40) }))).workflow;
+  assert(script["398:383"].inputs.value === false, "ltx: scenariusz idzie dosłownie");
+
   const flux3 = (await buildWorkflow(generateBodySchema.parse(cases[0]))).workflow;
   assert(flux3["32"].inputs.switch === true, "flux3: upsample on by default");
   assert(String(flux3["31"].inputs.prompt).startsWith("TARGET CANVAS: 3:2"), "flux3: aspect");

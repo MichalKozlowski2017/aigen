@@ -5,6 +5,7 @@ import {
   ImageNormalizeError,
   normalizeImageForUpload,
 } from "@/lib/studio/normalize-image-client";
+import { isLtxScript } from "@/lib/studio/ltx-prompt";
 import type { GalleryItem, Recipe } from "@/lib/studio/types";
 import {
   DEFAULT_VIDEO_ENGINE,
@@ -284,7 +285,8 @@ export function VideoStudio() {
           maxPerChunk: form.wanChunkMax,
         })
       : planLtxVideo({ width: target.width, height: target.height, durationSec: form.durationSec });
-  const upsampleActive = form.upsample && form.engine === "ltx";
+  const isScript = isLtxScript(form.prompt);
+  const upsampleActive = form.upsample && form.engine === "ltx" && !isScript;
   const previewUrl = localPreview ?? startPreviewUrl(start);
   const crop = cropInfo(start?.dims ?? null, target);
 
@@ -705,7 +707,7 @@ export function VideoStudio() {
 
   const advancedSummary = [
     form.seedLocked && form.seed ? `seed ${form.seed}` : null,
-    form.engine === "ltx" && !form.upsample ? "opis dosłownie" : null,
+    form.engine === "ltx" && !upsampleActive ? "opis dosłownie" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -777,14 +779,17 @@ export function VideoStudio() {
           <label className="flex cursor-pointer items-start gap-2.5 py-1 text-sm">
             <input
               type="checkbox"
-              checked={form.upsample}
+              checked={upsampleActive}
+              disabled={isScript}
               onChange={(e) => patch({ upsample: e.target.checked })}
               className="mt-0.5"
             />
             <span>
               Pozwól modelowi rozwinąć opis
               <span className="mt-0.5 block text-xs text-ink-2">
-                Dopisuje ruch, kamerę i dźwięk. Wyłącz, gdy ma być dosłownie.
+                {isScript
+                  ? "Długi opis trafia do modelu dosłownie, bez przepisywania."
+                  : "Dopisuje ruch, kamerę i dźwięk. Wyłącz, gdy ma być dosłownie."}
               </span>
             </span>
           </label>
