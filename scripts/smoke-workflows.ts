@@ -68,6 +68,15 @@ async function main(): Promise<void> {
     styles: ["photoreal", "phone"],
   });
   assert(phone.modelPrompt.endsWith("Scene: A portrait of a couple."), `styles: strip → ${phone.modelPrompt}`);
+  const pl = await preparePromptForModel({
+    prompt: 'filmowy portret żeglarza, płytka głębia ostrości, obiektyw 85mm, szyld "Świeży chleb"',
+    engine: "flux3",
+    styles: ["phone"],
+  });
+  assert(!pl.translated && pl.warnings.length === 0, "flux3: polski bez tłumacza");
+  assert(pl.modelPrompt.endsWith('Scene: portret żeglarza, szyld "Świeży chleb"'), `styles: PL → ${pl.modelPrompt}`);
+  const crew = await preparePromptForModel({ prompt: "ekipa filmowa w sali kinowej, zdjęcie w filmowym stylu", engine: "flux3", styles: ["photoreal"] });
+  assert(crew.modelPrompt.endsWith("Scene: ekipa filmowa w sali kinowej, zdjęcie"), `styles: PL treść → ${crew.modelPrompt}`);
   const cine = await preparePromptForModel({ prompt: "cinematic horse", engine: "flux3", styles: ["photoreal", "cinematic"] });
   assert(cine.modelPrompt.endsWith("Scene: cinematic horse"), "styles: filmowy klimat zostawia cinematic");
   const plain = await preparePromptForModel({ prompt: "a horse", engine: "flux3" });
