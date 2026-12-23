@@ -1,8 +1,8 @@
 import { THEME_STORAGE_KEY } from "./theme";
 
-/** Inline boot script — sets data-theme before paint (default light). */
+/** Ustawia data-theme przed pierwszym rysowaniem (domyślnie jasny). */
 export function ThemeScript() {
-  const code = `(function(){try{var k=${JSON.stringify(THEME_STORAGE_KEY)};var t=localStorage.getItem(k);if(t!=="light"&&t!=="dark")t="light";document.documentElement.setAttribute("data-theme",t);}catch(e){document.documentElement.setAttribute("data-theme","light");}})();`;
+  const code = `(function(){var t="light";try{var s=localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});if(s==="dark"||s==="light")t=s;}catch(e){}document.documentElement.setAttribute("data-theme",t);})();`;
 
   return <script dangerouslySetInnerHTML={{ __html: code }} />;
 }

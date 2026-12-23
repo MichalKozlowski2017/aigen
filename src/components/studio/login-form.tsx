@@ -15,44 +15,51 @@ export function LoginForm() {
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const data = await res.json();
-      if (!data.ok) {
-        setError(data.error ?? "Logowanie nieudane");
-        return;
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          setError(data.error ?? "To hasło nie pasuje. Spróbuj jeszcze raz.");
+          return;
+        }
+        const safe = next.startsWith("/") && !next.startsWith("/login") ? next : "/";
+        router.replace(safe);
+        router.refresh();
+      } catch {
+        setError("Brak połączenia. Sprawdź internet i spróbuj ponownie.");
       }
-      const safe =
-        next.startsWith("/") && !next.startsWith("/login") ? next : "/";
-      router.replace(safe);
-      router.refresh();
     });
   }
 
   return (
-    <form onSubmit={onSubmit} className="mx-auto max-w-sm space-y-4">
-      <label className="block space-y-1.5">
-        <span className="text-xs font-medium uppercase tracking-[0.16em] text-stone-500">
-          Hasło AIGen
-        </span>
+    <form onSubmit={onSubmit} className="space-y-4">
+      <div>
+        <label htmlFor="haslo" className="label mb-1.5">
+          Hasło
+        </label>
         <input
+          id="haslo"
           type="password"
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
           autoFocus
-          className="w-full rounded-lg border border-studio-border bg-studio-surface px-3 py-2.5 text-sm outline-none focus:border-teal-400/40 focus:ring-2 focus:ring-teal-400/20"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "haslo-blad" : undefined}
+          className="field min-h-12"
         />
-      </label>
-      {error ? <p className="text-sm text-rose-300">{error}</p> : null}
-      <button
-        type="submit"
-        disabled={pending}
-        className="w-full rounded-lg bg-teal-400 py-2.5 text-sm font-semibold text-studio-cta-fg disabled:opacity-60"
-      >
+        {error ? (
+          <p id="haslo-blad" role="alert" className="mt-1.5 text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      <button type="submit" disabled={pending} className="btn btn-primary min-h-12 w-full text-base">
         {pending ? "Sprawdzam…" : "Wejdź"}
       </button>
     </form>
