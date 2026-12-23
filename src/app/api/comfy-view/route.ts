@@ -51,6 +51,9 @@ export async function GET(request: Request) {
       const res = await fetch(`${base}/view?${q.toString()}`, {
         headers,
         cache: "no-store",
+        // Przeglądarka przerwała pobieranie (np. przewinięty film): zamknij też
+        // połączenie z ComfyUI, bo kilka wiszących blokuje oddawanie plików.
+        signal: request.signal,
       });
       lastStatus = res.status;
 
