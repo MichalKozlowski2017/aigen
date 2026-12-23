@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { GalleryItem } from "@/lib/studio/types";
 import { Modal, SheetHeader } from "../ui/controls";
-import { IconGrid, IconUpload } from "../ui/icons";
+import { IconClose, IconGrid, IconUpload } from "../ui/icons";
 
 export type Dims = { width: number; height: number };
 
@@ -102,9 +102,11 @@ export function StartImagePicker({
   error,
   note,
   compact,
+  optional,
   onPickFile,
   onOpenGallery,
   onShow,
+  onClear,
   inputRef,
 }: {
   previewUrl: string | null;
@@ -114,10 +116,13 @@ export function StartImagePicker({
   /** Zdanie o kadrze (co zostanie obcięte). */
   note: string | null;
   compact: boolean;
+  /** Model umie zrobić film z samego opisu. */
+  optional: boolean;
   onPickFile: (file: File | null | undefined) => void;
   onOpenGallery: () => void;
   /** Pokaż obraz startowy na dużym podglądzie. */
   onShow: () => void;
+  onClear: () => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const [over, setOver] = useState(false);
@@ -136,7 +141,7 @@ export function StartImagePicker({
       }}
       className={`rounded-lg ${over ? "outline outline-2 outline-offset-4 outline-ink" : ""}`}
     >
-      {compact ? null : <p className="label mb-1.5">Obraz startowy</p>}
+      {compact ? null : <p className="label mb-1.5">Obraz startowy{optional ? " (opcjonalnie)" : ""}</p>}
       <div className="flex items-center gap-2">
         {previewUrl ? (
           <button
@@ -177,6 +182,18 @@ export function StartImagePicker({
           <IconGrid />
           Z galerii
         </button>
+        {previewUrl ? (
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={busy}
+            className="btn btn-icon shrink-0"
+            aria-label="Usuń obraz startowy"
+            title="Usuń obraz startowy"
+          >
+            <IconClose />
+          </button>
+        ) : null}
         <input
           ref={inputRef}
           type="file"
@@ -198,7 +215,10 @@ export function StartImagePicker({
         <p className={`mt-1.5 text-xs text-ink-2 ${compact ? "line-clamp-2" : ""}`}>{note}</p>
       ) : compact ? null : (
         <p className="mt-1.5 text-xs text-ink-2">
-          Pierwsza klatka filmu. Możesz też upuścić plik na podgląd. Zdjęcia z iPhone’a (HEIC)
+          {optional
+            ? "Pierwsza klatka filmu. Bez obrazu film powstanie z samego opisu. "
+            : "Pierwsza klatka filmu. "}
+          Możesz też upuścić plik na podgląd. Zdjęcia z iPhone’a (HEIC)
           też działają.
         </p>
       )}

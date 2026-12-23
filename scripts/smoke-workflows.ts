@@ -112,6 +112,18 @@ async function main(): Promise<void> {
   assert(ltx["75"].inputs.filename_prefix === "studio/video-ltx-c0", "ltx: prefix");
   assert(ltx["395"].inputs.image === "kon.png", "ltx: image");
 
+  const t2v = await buildWorkflow(
+    generateBodySchema.parse({ kind: "video", prompt: "a horse runs", videoEngine: "ltx", orientation: "portrait" })
+  );
+  assert(t2v.template === "txt2video-ltx25", "ltx t2v: template");
+  assert(!/LoadImage|LTXVImgToVideoInplace|LTXVPreprocess/.test(JSON.stringify(t2v.workflow)), "ltx t2v: bez węzłów obrazu");
+  assert(t2v.workflow["398:372"].inputs.value === 768, "ltx t2v: pion");
+  for (const [id, node] of Object.entries(t2v.workflow)) {
+    for (const [key, value] of Object.entries(node.inputs)) {
+      if (Array.isArray(value)) assert(String(value[0]) in t2v.workflow, `ltx t2v: ${id}.${key} wskazuje na usunięty węzeł`);
+    }
+  }
+
   const plan10 = planVideo({ videoEngine: "ltx", durationSec: 10 });
   assert(plan10.frames === 241 && plan10.chunkPlan?.chunkCount === 1, "ltx: 10 s = 241 klatek, 1 przejście");
   const plan30 = planVideo({ videoEngine: "ltx", durationSec: 30 });

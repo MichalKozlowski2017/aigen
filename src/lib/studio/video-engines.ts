@@ -2,7 +2,7 @@
 
 export type VideoEngineId = "ltx" | "wan";
 
-/** LTX-2.5: obraz → wideo z dźwiękiem, 24 fps, jedno przejście. */
+/** LTX-2.5: opis (i opcjonalnie obraz) → wideo z dźwiękiem, 24 fps, jedno przejście. */
 export const DEFAULT_VIDEO_ENGINE: VideoEngineId = "ltx";
 
 /** LTX-2.5 (Lightricks, int8 convrot z Comfy-Org). Pliki zgodne z workflow img2video-ltx25.json. */
@@ -32,7 +32,7 @@ export const VIDEO_ENGINE_OPTIONS: Array<{
     id: "ltx",
     label: "LTX-2.5 (domyślny)",
     blurb:
-      "Obraz → wideo z dźwiękiem, 24 fps, do 10 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
+      "Opis albo obraz → wideo z dźwiękiem, 24 fps, do 10 s w jednym przejściu. 5 s w 1152×768 to około minuty.",
   },
   {
     id: "wan",
@@ -126,7 +126,7 @@ export const LTX_UI_LIMITS = {
   defaultFps: 24,
   defaultWidth: 1152,
   defaultHeight: 768,
-  note: "LTX-2.5: obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
+  note: "LTX-2.5: opis albo obraz → wideo z dźwiękiem, 24 fps, 1–10 s w jednym przejściu (bez sklejania). Wymiary co 64 px. 5 s w 1152×768 trwa około minuty.",
 } as const;
 
 /** Wymiar LTX-2.5: wielokrotność 64 w granicach UI. */

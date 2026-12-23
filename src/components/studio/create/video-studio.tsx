@@ -85,8 +85,8 @@ type StartImage = {
 };
 
 const ENGINE_NOTES: Record<VideoEngineId, string> = {
-  ltx: "Z dźwiękiem, do 10 s. Zwykle 1–2 minuty.",
-  wan: "Bez dźwięku, do 60 s. Około 2 minut na każde 5 s filmu.",
+  ltx: "Z obrazu albo z samego opisu, z dźwiękiem, do 10 s. Zwykle 1–2 minuty.",
+  wan: "Tylko z obrazu startowego, bez dźwięku, do 60 s. Około 2 minut na każde 5 s filmu.",
 };
 
 function defaultForm(): VideoForm {
@@ -309,6 +309,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
   }
 
   function applyEngine(engine: VideoEngineId) {
+    setStartError(null);
     if (engine === "wan") {
       patch({
         engine,
@@ -405,8 +406,10 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
   const generate = useCallback(
     (f: VideoForm, st: StartImage | null, o: Orientation, seedOverride?: number) => {
-      if (!st?.name.trim()) {
-        setStartError("Dodaj obraz startowy: od niego zaczyna się film.");
+      const startName = st?.name.trim() ?? "";
+      // LTX-2.5 bez obrazu robi film z samego opisu.
+      if (!startName && f.engine === "wan") {
+        setStartError("Wan 2.2 potrzebuje obrazu startowego. Dodaj obraz albo wybierz LTX-2.5.");
         setView("start");
         if (!isDesktop) fileRef.current?.closest("div")?.scrollIntoView({ block: "nearest" });
         return;
@@ -423,8 +426,8 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         f.engine,
         resolveVideoOrientation({
           mode: o.mode,
-          width: st.dims?.width,
-          height: st.dims?.height,
+          width: st?.dims?.width,
+          height: st?.dims?.height,
           lastExplicit: o.last,
         })
       );
@@ -456,7 +459,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         durationSec,
         fps,
         orientation: o.mode,
-        startImage: st.name.trim(),
+        startImage: startName || undefined,
       };
 
       const base: Record<string, unknown> = {
@@ -487,12 +490,12 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
               ...base,
               durationSec: f.durationSec,
               fps: snapWanFps(f.fps),
-              startImage: st.name.trim(),
+              startImage: startName,
               videoEngine: f.engine,
               postRife: f.postRife,
               postUpscale: f.postUpscale,
               maxPerChunk: f.wanChunkMax,
-              ...(st.source ? { startImageSource: st.source } : {}),
+              ...(st?.source ? { startImageSource: st.source } : {}),
             }),
           });
           const data = await res.json();
@@ -514,9 +517,9 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
           ...base,
           durationSec,
           fps,
-          startImage: st.name.trim(),
           videoEngine: f.engine,
-          ...(st.source ? { startImageSource: st.source } : {}),
+          ...(startName ? { startImage: startName } : {}),
+          ...(startName && st?.source ? { startImageSource: st.source } : {}),
         };
         const first = wanPlan?.chunkPlan?.chunks[0];
         if (first) {
@@ -590,7 +593,8 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
   /** Wpisuje ustawienia filmu do formularza i zwraca to, co wpisał. */
   function applyRecipe(recipe: Recipe, lockSeed: boolean) {
-    const nextStart = startFromRecipe(recipe) ?? start;
+    // Film z samego opisu nie ma obrazu: poprzedni nie może zostać w formularzu.
+    const nextStart = startFromRecipe(recipe);
     const nextOrientation = orientationFromRecipe(recipe) ?? orientation;
     const nextForm = formFromRecipe(recipe, form, lockSeed);
     setLocalPreview(null);
@@ -615,8 +619,19 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
     applyRecipe(recipe, true);
     setView("start");
     setPromptError(null);
-    setNote("Wczytano opis, obraz startowy i ustawienia tego filmu.");
+    setNote(
+      recipe.startImage
+        ? "Wczytano opis, obraz startowy i ustawienia tego filmu."
+        : "Wczytano opis i ustawienia tego filmu."
+    );
     window.setTimeout(() => promptRef.current?.focus(), 50);
+  }
+
+  function clearStart() {
+    startFileRef.current = null;
+    setLocalPreview(null);
+    setStartError(null);
+    setStart(null);
   }
 
   function download(item: StudioItem) {
@@ -674,12 +689,14 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
       error={startError}
       note={start?.dims ? crop.note : null}
       compact={!isDesktop}
+      optional={form.engine === "ltx"}
       onPickFile={(file) => void pickFile(file)}
       onOpenGallery={() => setGalleryOpen(true)}
       onShow={() => {
         setView("start");
         setWatchRun(false);
       }}
+      onClear={clearStart}
       inputRef={fileRef}
     />
   );
@@ -706,7 +723,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
           {orientation.mode === "auto"
             ? start?.dims
               ? " (dobrane do obrazu startowego)"
-              : " (zmieni się po dodaniu obrazu)"
+              : " (po dodaniu obrazu dobierze się do niego)"
             : ""}
         </p>
       </div>
@@ -765,7 +782,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
             <span>
               Pozwól modelowi rozwinąć opis
               <span className="mt-0.5 block text-xs text-ink-2">
-                Dopisuje ruch, kamerę i dźwięk na podstawie obrazu. Wyłącz, gdy ma być dosłownie.
+                Dopisuje ruch, kamerę i dźwięk. Wyłącz, gdy ma być dosłownie.
               </span>
             </span>
           </label>
@@ -902,9 +919,16 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         patch({ prompt });
         if (promptError) setPromptError(null);
       }}
-      onSubmit={() => generate(form, start, orientation)}
-      label="Opis ruchu"
-      placeholder="Co ma się dziać: ruch, kamera, dźwięk…"
+      onSubmit={() => {
+        // W trakcie wgrywania film poszedłby bez obrazu.
+        if (!uploadBusy) generate(form, start, orientation);
+      }}
+      label={start ? "Opis ruchu" : "Opis filmu"}
+      placeholder={
+        start
+          ? "Co ma się dziać: ruch, kamera, dźwięk…"
+          : "Co widać i co się dzieje: scena, ruch, kamera, dźwięk…"
+      }
       compact={!isDesktop}
       error={promptError}
       inputRef={promptRef}
@@ -951,7 +975,9 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
       <p className="max-w-xs text-sm text-ink-2">
         {uploadBusy
           ? "Wgrywam obraz…"
-          : "Film zaczyna się od obrazu. Upuść go tutaj albo wybierz."}
+          : form.engine === "ltx"
+            ? "Opisz film i kliknij „Generuj film”. Jeśli ma się zacząć od konkretnego obrazu, upuść go tutaj albo wybierz."
+            : "Film zaczyna się od obrazu. Upuść go tutaj albo wybierz."}
       </p>
       {startError ? (
         <p className="max-w-xs text-sm text-danger">{startError}</p>
@@ -1058,7 +1084,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
     <>
       <StudioFrame
         isDesktop={isDesktop}
-        title="Nowy film z obrazu"
+        title="Nowy film"
         panel={
           <>
             {startPicker}
