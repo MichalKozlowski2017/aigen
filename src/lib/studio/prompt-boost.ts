@@ -1,5 +1,7 @@
 /**
  * PL → EN + lekki boost zależny od silnika.
+ * FLUX 3 z rozpisywaniem dostaje polski prompt bez zmian: Qwen rozumie polski, sam pisze
+ * opis po angielsku i zostawia napisy w cudzysłowach. Tłumacz jest tam zbędny.
  * FLUX 3 i LTX-2.5 rozpisują prompt same (upsampler w ComfyUI) — dostają tylko tłumaczenie.
  * Obraz: style zaznaczone w panelu (prompt-styles) dochodzą po tłumaczeniu.
  * MOSS / Flux.2: dopisek jakości, gdy nie wybrano stylu. Wan 2.2: guard kamery + negatyw Wan.
@@ -8,6 +10,7 @@
  * Wideo: guard static camera / medium shot + negatyw (hands / zoom / shake).
  */
 
+import { unstable_cache } from "next/cache";
 import {
   DEFAULT_WAN_NEGATIVE,
   VIDEO_CAMERA_GUARD,
@@ -172,6 +175,16 @@ async function translateMyMemory(text: string): Promise<string> {
   return out.join(" ").trim();
 }
 
+/**
+ * Zapamiętane tłumaczenia (wspólne dla instancji na Vercelu), bo darmowy limit
+ * MyMemory szybko się kończy. Błędy nie są zapamiętywane.
+ */
+const translateMyMemoryCached = unstable_cache(
+  translateMyMemory,
+  ["mymemory-pl-en"],
+  { revalidate: 60 * 60 * 24 * 30 }
+);
+
 async function translateLibre(text: string): Promise<string> {
   const base =
     process.env.LIBRETRANSLATE_URL?.trim().replace(/\/$/, "") ||
@@ -289,7 +302,7 @@ export async function translatePlToEn(
     }));
   }
   attempts.push(async () => ({
-    text: await translateMyMemory(trimmed),
+    text: await translateMyMemoryCached(trimmed),
     provider: "mymemory",
   }));
 
@@ -312,7 +325,9 @@ export async function translatePlToEn(
     text: trimmed,
     translated: false,
     provider: "passthrough",
-    warning: `Tłumaczenie niedostępne — używam oryginału. (${errors[0] ?? "unknown"})`,
+    warning: errors.some((message) => /\b429\b/.test(message))
+      ? "Darmowy tłumacz wyczerpał limit zapytań. Wysyłam prompt po polsku; najpewniej zadziała po angielsku."
+      : `Tłumaczenie niedostępne — używam oryginału. (${errors[0] ?? "unknown"})`,
   };
 }
 
@@ -395,7 +410,11 @@ export async function preparePromptForModel(
   let translated = false;
   let provider: PromptBoostResult["provider"] = "passthrough";
 
-  if (modelPrompt && (detectedPolish || force)) {
+  const engine = input.engine?.trim().toLowerCase() ?? "";
+  const readsPolish =
+    kind === "image" && engine === "flux3" && input.upsample !== false;
+
+  if (modelPrompt && !readsPolish && (detectedPolish || force)) {
     const outcome = await translatePlToEn(modelPrompt, kind);
     modelPrompt = outcome.text;
     translated = outcome.translated;
@@ -405,7 +424,6 @@ export async function preparePromptForModel(
     provider = "none";
   }
 
-  const engine = input.engine?.trim().toLowerCase() ?? "";
   // FLUX 3 / LTX-2.5: model sam rozpisuje prompt (albo user chce go dosłownie)
   const selfDescribing = engine === "flux3" || engine === "ltx";
   const wanStyleVideo = kind === "video" && engine !== "ltx";

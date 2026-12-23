@@ -496,7 +496,7 @@ export function GenerateForm({
       } finally {
         if (!cancelled) setBoostBusy(false);
       }
-    }, trimmed ? 450 : 0);
+    }, trimmed ? 900 : 0);
 
     return () => {
       cancelled = true;
@@ -1470,7 +1470,9 @@ export function GenerateForm({
             >
               <summary className="cursor-pointer select-none text-xs text-stone-400">
                 {upsampleActive
-                  ? "Tłumaczenie (EN) · rozpisanie po kliknięciu Generuj"
+                  ? kind === "image"
+                    ? "Prompt do rozpisania · opis po angielsku powstanie po kliknięciu Generuj"
+                    : "Tłumaczenie (EN) · rozpisanie po kliknięciu Generuj"
                   : "Prompt do modelu (EN)"}
                 {boostBusy ? (
                   <span className="ml-2 text-stone-600">aktualizuję…</span>
