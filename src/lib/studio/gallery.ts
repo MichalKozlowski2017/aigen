@@ -262,6 +262,9 @@ export async function listGalleryFromComfy(options: {
       sizeBytes: 0,
       mtimeMs: o.mtimeMs ?? Date.now() - order,
       url: comfyViewProxyUrl(o.filename, o.subfolder, o.type),
+      ...(kind === "image" && ext !== ".gif"
+        ? { thumbUrl: `${comfyViewProxyUrl(o.filename, o.subfolder, o.type)}&preview=1` }
+        : {}),
       source: "comfy",
       comfy: {
         filename: o.filename,

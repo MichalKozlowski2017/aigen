@@ -1,0 +1,378 @@
+"use client";
+
+import { useState } from "react";
+import {
+  IconClose,
+  IconCompare,
+  IconDice,
+  IconDownload,
+  IconExpand,
+  IconFilm,
+  IconLock,
+  IconRepeat,
+  IconUse,
+} from "../ui/icons";
+import {
+  formatElapsed,
+  itemUrl,
+  recipeFacts,
+  styleLabels,
+  type StudioItem,
+} from "./media";
+import { phaseLabel, type Run } from "./use-job-runner";
+
+/** Ramka w zadanych proporcjach, wpisana w dostępne miejsce (klasa .fit-frame). */
+export function fitStyle(ratio: number): React.CSSProperties {
+  return { "--r": String(ratio) } as React.CSSProperties;
+}
+
+const MEDIA = "anim-fade max-h-[54dvh] max-w-full rounded-sm lg:max-h-full";
+
+function Media({
+  item,
+  onOpen,
+  label,
+}: {
+  item: StudioItem;
+  onOpen: () => void;
+  label: string;
+}) {
+  if (item.kind === "video") {
+    return (
+      <video
+        key={item.id}
+        src={itemUrl(item)}
+        controls
+        playsInline
+        loop
+        preload="metadata"
+        aria-label={label}
+        width={item.recipe?.width}
+        height={item.recipe?.height}
+        className={`${MEDIA} h-auto w-auto bg-stage`}
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${label}. Powiększ`}
+      className="flex max-h-full max-w-full cursor-zoom-in"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        key={item.id}
+        src={itemUrl(item)}
+        alt=""
+        decoding="async"
+        width={item.recipe?.width}
+        height={item.recipe?.height}
+        className={`${MEDIA} h-auto w-auto object-contain`}
+      />
+    </button>
+  );
+}
+
+/** Papier w kuwecie: ramka w proporcjach przyszłego obrazu i postęp w jej środku. */
+function Developing({
+  run,
+  kind,
+  elapsedMs,
+  ratio,
+  backdrop,
+}: {
+  run: Run;
+  kind: "image" | "video";
+  elapsedMs: number;
+  ratio: number;
+  backdrop?: React.ReactNode;
+}) {
+  const percent = run.progress?.percent ?? null;
+  return (
+    <div
+      className="fit-frame relative flex items-center justify-center overflow-hidden rounded-sm border border-line bg-surface"
+      style={fitStyle(ratio)}
+    >
+      {backdrop}
+      <div
+        aria-hidden
+        className="anim-develop absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(ellipse at 50% 40%, var(--raised), transparent 70%)",
+        }}
+      />
+      <div className="relative rounded-lg bg-veil px-4 py-3 text-center">
+        <p className="tnum font-mono text-3xl font-medium">
+          {percent != null ? `${percent}%` : formatElapsed(elapsedMs)}
+        </p>
+        <p className="mt-1 text-sm">{phaseLabel(run, kind)}</p>
+        {percent != null ? (
+          <p className="tnum mt-0.5 font-mono text-xs text-ink-2">{formatElapsed(elapsedMs)}</p>
+        ) : null}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-1 bg-line" aria-hidden>
+        {percent != null ? (
+          <div
+            className="h-full origin-left bg-action transition-transform duration-500"
+            style={{ transform: `scaleX(${percent / 100})` }}
+          />
+        ) : (
+          <div className="anim-slide h-full w-1/4 bg-action" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Stage({
+  kind,
+  run,
+  elapsedMs,
+  item,
+  compare,
+  onEndCompare,
+  onOpen,
+  ratio,
+  empty,
+  runBackdrop,
+  custom,
+}: {
+  kind: "image" | "video";
+  /** Pokazywane zadanie w toku (null: pokazujemy wynik). */
+  run: Run | null;
+  elapsedMs: number;
+  item: StudioItem | null;
+  compare: StudioItem | null;
+  onEndCompare: () => void;
+  onOpen: (item: StudioItem) => void;
+  /** Proporcje ramki dla pustego stanu i postępu (szerokość / wysokość). */
+  ratio: number;
+  empty: React.ReactNode;
+  runBackdrop?: React.ReactNode;
+  /** Własna zawartość zamiast wyniku (wideo: obraz startowy z kadrem). */
+  custom?: React.ReactNode;
+}) {
+  const box =
+    "relative flex min-h-0 items-center justify-center p-3 lg:flex-1 lg:p-6 lg:[container-type:size]";
+
+  if (run) {
+    return (
+      <div className={box}>
+        <Developing
+          run={run}
+          kind={kind}
+          elapsedMs={elapsedMs}
+          ratio={ratio}
+          backdrop={runBackdrop}
+        />
+      </div>
+    );
+  }
+
+  if (custom) {
+    return <div className={box}>{custom}</div>;
+  }
+
+  if (item && compare) {
+    return (
+      <div className={`${box} h-[54dvh] !p-2 lg:h-auto lg:!p-4`}>
+        <div className="grid h-full w-full grid-cols-2 gap-2">
+          {[item, compare].map((it, i) => (
+            <figure key={it.id} className="flex min-h-0 min-w-0 flex-col">
+              <div className="flex min-h-0 flex-1 items-center justify-center">
+                <Media
+                  item={it}
+                  onOpen={() => onOpen(it)}
+                  label={i === 0 ? "Wynik A" : "Wynik B"}
+                />
+              </div>
+              <figcaption className="tnum truncate pt-1.5 text-center font-mono text-xs text-ink-2">
+                <span className="font-medium text-ink">{i === 0 ? "A" : "B"}</span>
+                {it.recipe?.seed != null ? ` · seed ${it.recipe.seed}` : ""}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={onEndCompare}
+          className="btn absolute right-2 top-2 border-line bg-veil backdrop-blur"
+        >
+          <IconClose />
+          Zakończ porównanie
+        </button>
+      </div>
+    );
+  }
+
+  if (item) {
+    return (
+      <div className={box}>
+        <Media
+          item={item}
+          onOpen={() => onOpen(item)}
+          label={kind === "video" ? "Film" : "Obraz"}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={box}>
+      <div
+        className="fit-frame flex items-center justify-center rounded-sm border border-line bg-surface"
+        style={fitStyle(ratio)}
+      >
+        {empty}
+      </div>
+    </div>
+  );
+}
+
+export type ResultActions = {
+  onVariant: (item: StudioItem) => void;
+  onRepeat: (item: StudioItem) => void;
+  onUse: (item: StudioItem) => void;
+  onMakeVideo?: (item: StudioItem) => void;
+  onDownload: (item: StudioItem) => void;
+  onCompare?: () => void;
+  onOpen: (item: StudioItem) => void;
+  onLockSeed?: (seed: number) => void;
+};
+
+/** Metryczka i akcje pod wynikiem: to, czego trzeba do następnej próby. */
+export function ResultBar({
+  item,
+  actions,
+  busy,
+  comparing,
+  canCompare,
+  lockedSeed,
+}: {
+  item: StudioItem;
+  actions: ResultActions;
+  /** Trwa zadanie: nowych nie uruchamiamy. */
+  busy: boolean;
+  comparing: boolean;
+  canCompare: boolean;
+  lockedSeed: number | null;
+}) {
+  const [showExpanded, setShowExpanded] = useState(false);
+  const recipe = item.recipe;
+  const facts = recipeFacts(recipe);
+  const styles = styleLabels(recipe);
+  const seed = recipe?.seed;
+  const noRecipe = "Ten plik nie ma zapisanych ustawień";
+  const whenBusy = "Poczekaj, aż skończy się bieżące zadanie";
+  const runTitle = !recipe ? noRecipe : busy ? whenBusy : undefined;
+
+  return (
+    <div className="space-y-2 px-3 pb-2 lg:px-6">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="tnum min-w-0 font-mono text-xs text-ink-2">
+          {facts.length > 0 ? facts.join(" · ") : "Plik bez zapisanych ustawień"}
+          {seed != null ? ` · seed ${seed}` : ""}
+        </p>
+        {seed != null && actions.onLockSeed ? (
+          lockedSeed === seed ? (
+            <span className="inline-flex items-center gap-1 text-xs text-ink-2">
+              <IconLock width={14} height={14} /> seed zablokowany
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => actions.onLockSeed!(seed)}
+              className="-my-3 inline-flex min-h-11 items-center gap-1 text-xs font-medium underline underline-offset-4"
+              title="Następne obrazy powstaną z tym samym seedem"
+            >
+              <IconLock width={14} height={14} /> Zablokuj seed
+            </button>
+          )
+        ) : null}
+      </div>
+      {recipe?.prompt ? (
+        <p className="line-clamp-2 text-sm" title={recipe.prompt}>
+          {recipe.prompt}
+          {styles.length > 0 ? <span className="text-ink-2"> · {styles.join(", ")}</span> : null}
+        </p>
+      ) : null}
+      {item.expandedPrompt ? (
+        <div>
+          <button
+            type="button"
+            aria-expanded={showExpanded}
+            onClick={() => setShowExpanded((v) => !v)}
+            className="-my-2 inline-flex min-h-11 items-center text-xs text-ink-2 underline-offset-4 hover:underline"
+          >
+            {showExpanded ? "Ukryj opis rozwinięty przez model" : "Pokaż opis rozwinięty przez model"}
+          </button>
+          {showExpanded ? (
+            <p className="thin-scroll mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg border border-line bg-surface p-3 font-mono text-xs leading-relaxed">
+              {item.expandedPrompt}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
+        <button
+          type="button"
+          className="btn px-2.5"
+          disabled={!recipe || busy}
+          title={runTitle ?? "Te same ustawienia, nowy seed"}
+          onClick={() => actions.onVariant(item)}
+        >
+          <IconDice /> Wariant
+        </button>
+        <button
+          type="button"
+          className="btn px-2.5"
+          disabled={!recipe || busy}
+          title={runTitle ?? "Te same ustawienia i ten sam seed"}
+          onClick={() => actions.onRepeat(item)}
+        >
+          <IconRepeat /> Powtórz
+        </button>
+        <button
+          type="button"
+          className="btn px-2.5"
+          disabled={!recipe}
+          title={recipe ? "Wpisz opis i ustawienia tego wyniku do formularza" : noRecipe}
+          onClick={() => actions.onUse(item)}
+        >
+          <IconUse /> <span className="sm:hidden">Ustawienia</span>
+          <span className="hidden sm:inline">Użyj ustawień</span>
+        </button>
+        {actions.onMakeVideo && item.kind === "image" ? (
+          <button type="button" className="btn px-2.5" onClick={() => actions.onMakeVideo!(item)}>
+            <IconFilm /> Zrób film
+          </button>
+        ) : null}
+        <button type="button" className="btn px-2.5" onClick={() => actions.onDownload(item)}>
+          <IconDownload /> Pobierz
+        </button>
+        {actions.onCompare ? (
+          <button
+            type="button"
+            className="btn px-2.5"
+            aria-pressed={comparing}
+            disabled={!canCompare}
+            title={canCompare ? "Dwa wyniki obok siebie" : "Do porównania potrzeba dwóch wyników"}
+            onClick={actions.onCompare}
+          >
+            <IconCompare /> Porównaj
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="btn px-2.5 max-sm:hidden"
+          onClick={() => actions.onOpen(item)}
+          title="Cały ekran"
+        >
+          <IconExpand /> Powiększ
+        </button>
+      </div>
+    </div>
+  );
+}

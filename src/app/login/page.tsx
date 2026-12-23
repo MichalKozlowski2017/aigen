@@ -3,17 +3,12 @@ import { LoginForm } from "@/components/studio/login-form";
 
 export default function StudioLoginPage() {
   return (
-    <div className="mx-auto max-w-lg space-y-8 py-10">
-      <header className="space-y-2 text-center">
-        <h1
-          className="text-3xl font-semibold text-stone-50"
-          style={{ fontFamily: "var(--font-studio-display), system-ui" }}
-        >
-          AIGen
-        </h1>
-        <p className="text-stone-400">Wprowadź hasło, aby otworzyć panel.</p>
+    <div className="w-full max-w-sm space-y-6">
+      <header className="space-y-1 text-center">
+        <h1 className="font-display text-4xl font-bold tracking-tight">AIGen</h1>
+        <p className="text-sm text-ink-2">Podaj hasło, żeby wejść do pracowni.</p>
       </header>
-      <Suspense fallback={<p className="text-center text-sm text-stone-500">Ładowanie…</p>}>
+      <Suspense fallback={<p className="text-center text-sm text-ink-2">Wczytuję…</p>}>
         <LoginForm />
       </Suspense>
     </div>

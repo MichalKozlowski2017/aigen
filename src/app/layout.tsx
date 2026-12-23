@@ -1,5 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { ThemeScript } from "@/components/studio/theme-script";
+import "./fonts/fonts.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -7,8 +8,18 @@ export const metadata: Metadata = {
     default: "AIGen",
     template: "%s · AIGen",
   },
-  description: "Lokalny panel sterowania ComfyUI na RTX 5080",
+  description: "Prywatna pracownia obrazów i filmów",
   robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f1f4f3" },
+    { media: "(prefers-color-scheme: dark)", color: "#08110f" },
+  ],
 };
 
 export default function RootLayout({
@@ -16,14 +27,15 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // data-theme ustawia tylko ThemeScript: React nie zna tego atrybutu,
+  // więc nie nadpisze wyboru użytkownika przy ponownym rysowaniu strony.
   return (
     <html
       lang="pl"
       className="h-full antialiased"
-      data-theme="light"
       suppressHydrationWarning
     >
-      <body className="flex min-h-full flex-col bg-background text-foreground">
+      <body className="min-h-full bg-bg text-ink">
         <ThemeScript />
         {children}
       </body>

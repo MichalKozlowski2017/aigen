@@ -53,7 +53,7 @@ export const PROMPT_STYLES: readonly PromptStyle[] = [
     id: "photoreal",
     label: "Fotorealizm",
     blurb: "Jak zwykłe zdjęcie z aparatu, bez retuszu i reklamowego połysku",
-    text: "unretouched candid photograph, true-to-life neutral colors, natural uneven material textures, small everyday imperfections, slight sensor noise",
+    text: "unretouched candid photograph, true-to-life neutral colors, natural material textures, clean undamaged subjects and objects, slight sensor noise",
     strips: [GLOSSY, GLOSSY_PL],
   },
   {
@@ -108,6 +108,22 @@ export function togglePromptStyle(
   if (current.includes(id)) return current.filter((item) => item !== id);
   const excluded = PROMPT_STYLES.find((style) => style.id === id)?.excludes ?? [];
   return [...current.filter((item) => !excluded.includes(item)), id];
+}
+
+/** Odwraca applyPromptStyles: rozdziela gotowy prompt na style i scenę. */
+export function splitPromptStyles(prompt: string): {
+  prompt: string;
+  styles: PromptStyleId[];
+} {
+  const match = /^Photographic style: ([\s\S]*?)\. Scene: ([\s\S]*)$/.exec(prompt);
+  if (!match) return { prompt, styles: [] };
+  return {
+    prompt: match[2],
+    styles: PROMPT_STYLES.filter((style) =>
+      // Pierwszy człon wystarcza i przeżywa zmiany dalszej części opisu.
+      match[1].includes(style.text.split(",")[0])
+    ).map((style) => style.id),
+  };
 }
 
 /** Usuwa określenia i sprząta po nich osierocone przecinki i spacje. */

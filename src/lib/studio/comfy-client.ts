@@ -12,7 +12,7 @@ import {
   getCachedLiveProgress,
 } from "./comfy-progress-live";
 import { getComfyUrl, getComfyUrlAsync } from "./config";
-import type { ComfyHealth } from "./types";
+import type { ComfyHealth, Recipe } from "./types";
 
 const DEFAULT_TIMEOUT_MS = 4_000;
 
@@ -168,7 +168,8 @@ export async function freeComfyMemory(options?: {
 
 export async function enqueuePrompt(
   workflow: Record<string, unknown>,
-  clientId = "aigen"
+  clientId = "aigen",
+  recipe?: Recipe
 ): Promise<{
   promptId: string;
   number: number;
@@ -178,7 +179,11 @@ export async function enqueuePrompt(
   const res = await fetchComfy("/prompt", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt: workflow, client_id: clientId }),
+    body: JSON.stringify({
+      prompt: workflow,
+      client_id: clientId,
+      ...(recipe ? { extra_data: { extra_pnginfo: { aigen: recipe } } } : {}),
+    }),
     timeoutMs: 15_000,
   });
   const data = (await res.json().catch(() => ({}))) as {
@@ -240,10 +245,31 @@ export async function getQueue(): Promise<unknown> {
   return res.json();
 }
 
-export async function getHistory(promptId?: string): Promise<unknown> {
+/** Usuwa zadanie z kolejki, a jeśli już liczy, przerywa tylko to jedno. */
+export async function cancelJob(promptId: string): Promise<void> {
+  const post = (path: string, body: unknown) =>
+    fetchComfy(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      timeoutMs: 8_000,
+    });
+  const removed = await post("/queue", { delete: [promptId] });
+  const stopped = await post("/interrupt", { prompt_id: promptId });
+  if (!removed.ok || !stopped.ok) {
+    throw new Error(`ComfyUI nie anulował zadania (HTTP ${removed.status}/${stopped.status})`);
+  }
+}
+
+export async function getHistory(
+  promptId?: string,
+  maxItems?: number
+): Promise<unknown> {
   const path = promptId
     ? `/history/${encodeURIComponent(promptId)}`
-    : "/history";
+    : maxItems
+      ? `/history?max_items=${maxItems}`
+      : "/history";
   const res = await fetchComfy(path, { timeoutMs: 8_000 });
   if (!res.ok) throw new Error(`History HTTP ${res.status}`);
   return res.json();
@@ -283,6 +309,10 @@ export type JobStatus = {
   /** Tekst z węzłów PreviewAny, np. prompt po rozpisaniu przez upsampler. */
   texts?: string[];
   progress: JobProgress;
+  /** Przerwane przez użytkownika (status „failed”, ale to nie błąd). */
+  cancelled?: boolean;
+  /** Wynik w całości z pamięci ComfyUI: te same ustawienia i seed, więc nie ma nowego pliku. */
+  reused?: boolean;
   raw?: unknown;
 };
 
@@ -324,7 +354,7 @@ function extractTexts(entry: unknown): string[] {
   return list;
 }
 
-function extractOutputs(entry: unknown): JobStatus["outputs"] {
+export function extractOutputs(entry: unknown): JobStatus["outputs"] {
   if (!entry || typeof entry !== "object") return [];
   const outputs = (entry as { outputs?: Record<string, unknown> }).outputs;
   if (!outputs) return [];
@@ -359,6 +389,24 @@ function extractOutputs(entry: unknown): JobStatus["outputs"] {
   return list;
 }
 
+/** Czy węzły zapisu nie ruszyły, bo ComfyUI miało już ten wynik. */
+function isFullyCached(entry: unknown): boolean {
+  const e = entry as {
+    outputs?: Record<string, { images?: unknown }>;
+    status?: { messages?: unknown[] };
+  };
+  const cached = new Set<string>();
+  for (const msg of e.status?.messages ?? []) {
+    if (Array.isArray(msg) && msg[0] === "execution_cached") {
+      for (const n of (msg[1] as { nodes?: unknown[] })?.nodes ?? []) cached.add(String(n));
+    }
+  }
+  const savers = Object.entries(e.outputs ?? {})
+    .filter(([, out]) => Array.isArray(out?.images))
+    .map(([id]) => id);
+  return savers.length > 0 && savers.every((id) => cached.has(id));
+}
+
 function workflowNodeCount(promptObj: unknown): number | null {
   if (!promptObj || typeof promptObj !== "object") return null;
   // queue row item may be { prompt: workflow } or the workflow itself
@@ -387,10 +435,12 @@ function classTypeFromWorkflow(
   return ct ?? null;
 }
 
-function parseHistoryProgress(entry: unknown): {
+export function parseHistoryProgress(entry: unknown): {
   failed: boolean;
   completed: boolean;
   executionStartMs: number | null;
+  executionEndMs: number | null;
+  cancelled: boolean;
   nodesDone: number | null;
   errorRaw: unknown;
 } {
@@ -406,6 +456,8 @@ function parseHistoryProgress(entry: unknown): {
   const failed = statusMeta?.status_str === "error";
   const completed = statusMeta?.completed === true || (!failed && Boolean(entry));
   let executionStartMs: number | null = null;
+  let executionEndMs: number | null = null;
+  let cancelled = false;
   let nodesDone: number | null = null;
   let errorRaw: unknown = null;
   const messages = statusMeta?.messages;
@@ -417,6 +469,13 @@ function parseHistoryProgress(entry: unknown): {
       const data = msg[1] as Record<string, unknown> | undefined;
       if (type === "execution_start" && data?.timestamp != null) {
         executionStartMs = Number(data.timestamp) * (Number(data.timestamp) < 1e12 ? 1000 : 1);
+      }
+      if (type === "execution_interrupted") cancelled = true;
+      if (
+        /^execution_(success|error|interrupted)$/.test(type) &&
+        data?.timestamp != null
+      ) {
+        executionEndMs = Number(data.timestamp);
       }
       if (type === "execution_cached" && Array.isArray(data?.nodes)) {
         for (const n of data.nodes) doneNodes.add(String(n));
@@ -430,7 +489,15 @@ function parseHistoryProgress(entry: unknown): {
     }
     if (doneNodes.size > 0) nodesDone = doneNodes.size;
   }
-  return { failed, completed, executionStartMs, nodesDone, errorRaw };
+  return {
+    failed,
+    completed,
+    executionStartMs,
+    executionEndMs,
+    cancelled,
+    nodesDone,
+    errorRaw,
+  };
 }
 
 function buildRunningProgress(opts: {
@@ -529,6 +596,21 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
         parsed.nodesDone ??
         (parsed.completed && nodesTotal != null ? nodesTotal : parsed.nodesDone);
 
+      if (parsed.cancelled) {
+        return {
+          promptId,
+          status: "failed",
+          cancelled: true,
+          outputs,
+          texts,
+          progress: emptyProgress({
+            stage: "fail",
+            phase: "Anulowano",
+            errorMessage: "Anulowano",
+          }),
+        };
+      }
+
       if (parsed.failed) {
         const friendly = friendlyComfyError(parsed.errorRaw ?? entry);
         // Full lines (message + hint + details) so UI never shows bare „Chunk failed”
@@ -562,6 +644,7 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
           promptId,
           status: "completed",
           outputs,
+          reused: isFullyCached(entry),
           texts,
           progress: emptyProgress({
             percent: 100,
@@ -681,6 +764,28 @@ export async function fetchComfyViewBlob(
   } catch {
     return null;
   }
+}
+
+/** Fragment pliku (nagłówek Range) jako tekst latin1, do czytania metadanych. */
+export async function fetchComfyViewBytes(
+  ref: { filename: string; subfolder: string; type: string },
+  range: string
+): Promise<string | null> {
+  const q = new URLSearchParams({
+    filename: ref.filename,
+    subfolder: ref.subfolder,
+    type: ref.type,
+  });
+  const res = await fetchComfy(`/view?${q.toString()}`, {
+    headers: { Range: range },
+    timeoutMs: 10_000,
+  });
+  // 200 zamiast 206 = serwer zignorował Range i wysłałby cały plik
+  if (res.status !== 206) {
+    await res.body?.cancel();
+    return null;
+  }
+  return Buffer.from(await res.arrayBuffer()).toString("latin1");
 }
 
 /**

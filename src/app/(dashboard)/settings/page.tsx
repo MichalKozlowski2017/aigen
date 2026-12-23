@@ -1,89 +1,99 @@
+import type { Metadata } from "next";
 import { FreeModelsButton } from "@/components/studio/free-models-button";
-import { getStudioPublicConfigAsync, maskComfyUrl } from "@/lib/studio/config";
+import { ModelsClient } from "@/components/studio/models-client";
+import { ThemeToggle } from "@/components/studio/theme-toggle";
+import { checkComfyHealth } from "@/lib/studio/comfy-client";
+import { getStudioPublicConfigAsync } from "@/lib/studio/config";
+import { listModelsLibrary } from "@/lib/studio/models";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Ustawienia" };
+
+function Section({
+  id,
+  title,
+  children,
+}: {
+  id: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-labelledby={`${id}-h`} id={id} className="scroll-mt-16 space-y-3">
+      <h2 id={`${id}-h`} className="text-base font-semibold">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
 
 export default async function StudioSettingsPage() {
-  const config = await getStudioPublicConfigAsync();
-
-  const modelsDirValue = config.modelsDir
-    ? config.modelsDir
-    : config.comfyRemote
-      ? "(nie potrzebne — status modeli przez COMFYUI_URL / API)"
-      : "(nie ustawiono)";
-
-  const outputDirValue = config.outputDir
-    ? config.outputDir
-    : config.comfyRemote
-      ? "(nie potrzebne — galeria przez historię Comfy / API)"
-      : "(nie ustawiono)";
-
-  const rows: { label: string; value: string }[] = [
-    {
-      label: "COMFYUI_URL",
-      value: `${maskComfyUrl(config.comfyUrl)} (${config.comfyRemote ? "zdalny" : "lokalny"})`,
-    },
-    {
-      label: "COMFYUI_MODELS_DIR",
-      value: modelsDirValue,
-    },
-    {
-      label: "COMFYUI_OUTPUT_DIR",
-      value: outputDirValue,
-    },
-    {
-      label: "STUDIO_PASSWORD",
-      value: config.passwordRequired
-        ? "ustawione (ukryte)"
-        : "wyłączone — otwarty dostęp",
-    },
-    {
-      label: "Domyślny model obrazu",
-      value: config.defaultImageModel,
-    },
-  ];
+  const [config, health, library] = await Promise.all([
+    getStudioPublicConfigAsync(),
+    checkComfyHealth(),
+    listModelsLibrary(),
+  ]);
 
   return (
-    <div className="space-y-8">
-      <header className="space-y-2">
-        <p className="text-xs font-medium uppercase tracking-[0.22em] text-teal-300/70">
-          ENV
+    <div className="mx-auto w-full max-w-2xl space-y-10 px-4 py-8 sm:px-6">
+      <h1 className="font-display text-3xl font-bold tracking-tight">Ustawienia</h1>
+
+      <Section id="wyglad" title="Wygląd">
+        <ThemeToggle variant="segmented" />
+      </Section>
+
+      <Section id="laptop" title="Laptop">
+        <p className="flex items-center gap-2.5 text-sm">
+          <span
+            aria-hidden
+            className={`h-2.5 w-2.5 rounded-full ${health.online ? "bg-ok" : "bg-danger"}`}
+          />
+          {health.online ? (
+            <>
+              Gotowy
+              {health.latencyMs != null ? (
+                <span className="tnum text-ink-2">· odpowiada w {health.latencyMs} ms</span>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-danger">Nie odpowiada</span>
+          )}
         </p>
-        <h1
-          className="text-3xl font-semibold tracking-tight text-stone-50 sm:text-4xl"
-          style={{ fontFamily: "var(--font-studio-display), system-ui" }}
-        >
-          Ustawienia
-        </h1>
-        <p className="max-w-2xl text-stone-400">
-          Wartości tylko do odczytu z serwera. Primarny łącznik:{" "}
-          <code className="text-stone-300">COMFYUI_URL</code>
-          {config.comfyRemote
-            ? " (tunel / Vercel). Ścieżki MODELS/OUTPUT są tylko dla panelu lokalnego."
-            : ". Sekretów nie pokazujemy — zmień je w .env.local."}
-        </p>
-        {config.comfyRemote ? (
-          <p className="max-w-2xl text-sm text-stone-500">
-            Legion jest pod stałym adresem Tailscale Funnel (ze ścieżką-sekretem,
-            dlatego pokazujemy ją zamaskowaną). Zmiana adresu to zmiana{" "}
-            <code className="text-stone-400">COMFYUI_URL</code> w Vercel i redeploy.
+        {!health.online ? (
+          <p className="text-sm text-ink-2">
+            Sprawdź, czy laptop jest włączony, nie śpi i ma internet. Panel spróbuje ponownie przy
+            następnym wejściu.
           </p>
         ) : null}
-      </header>
+        <p className="max-w-prose text-sm text-ink-2">
+          Modele obrazu i wideo nie mieszczą się w pamięci naraz. Panel sam je wymienia, gdy
+          przechodzisz między obrazem a filmem. Ręcznie warto to zrobić tylko wtedy, gdy laptop
+          ma być wolny do czegoś innego.
+        </p>
+        <FreeModelsButton />
+      </Section>
 
-      <FreeModelsButton variant="panel" />
+      <Section id="modele" title="Modele">
+        <ModelsClient
+          initialItems={library.items}
+          configured={library.configured}
+          downloadsEnabled={library.downloadsEnabled}
+        />
+      </Section>
 
-      <dl className="divide-y divide-studio-border border-y border-studio-border">
-        {rows.map((row) => (
-          <div
-            key={row.label}
-            className="grid gap-1 py-4 sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-6"
-          >
-            <dt className="text-sm font-medium text-stone-500">{row.label}</dt>
-            <dd className="break-all font-mono text-sm text-stone-200">{row.value}</dd>
+      <Section id="dostep" title="Dostęp">
+        <dl className="divide-y divide-line rounded-lg border border-line bg-surface text-sm">
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3">
+            <dt className="text-ink-2">Hasło do panelu</dt>
+            <dd>{config.passwordRequired ? "włączone" : "wyłączone (każdy z adresem wejdzie)"}</dd>
           </div>
-        ))}
-      </dl>
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3">
+            <dt className="text-ink-2">Połączenie z laptopem</dt>
+            <dd>{config.comfyRemote ? "przez internet (adres ukryty)" : "w sieci domowej"}</dd>
+          </div>
+        </dl>
+      </Section>
     </div>
   );
 }
