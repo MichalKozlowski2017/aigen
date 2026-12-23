@@ -20,7 +20,7 @@ import {
   styleLabels,
   type StudioItem,
 } from "./media";
-import type { TimelineView } from "@/lib/studio/timeline";
+import type { StageView, TimelineView } from "@/lib/studio/timeline";
 import { phaseLabel, remainingLabel, type Run } from "./use-job-runner";
 
 /** Ramka w zadanych proporcjach, wpisana w dostępne miejsce (klasa .fit-frame). */
@@ -131,6 +131,26 @@ function Developing({
   );
 }
 
+/** Pasek etapu: ciemne to praca potwierdzona, jaśniejsze to szacunek z czasu. */
+function StageBar({ stage }: { stage: StageView }) {
+  const { status, confirmed, expected } = stage;
+  const fill = "absolute inset-0 origin-left rounded-full transition-transform duration-500";
+  return (
+    <div aria-hidden className="relative mt-1 h-1.5 overflow-hidden rounded-full bg-line">
+      {status === "active" && expected === null && confirmed === 0 ? (
+        <div className="anim-slide h-full w-1/4 rounded-full bg-action opacity-40" />
+      ) : null}
+      {expected !== null ? (
+        <div className={`${fill} bg-action opacity-40`} style={{ transform: `scaleX(${expected})` }} />
+      ) : null}
+      <div
+        className={`${fill} bg-action ${status === "cached" ? "opacity-25" : ""}`}
+        style={{ transform: `scaleX(${confirmed})` }}
+      />
+    </div>
+  );
+}
+
 /** Wszystkie etapy: co już było i ile trwało, co trwa, co zostało. */
 function StageList({ view }: { view: TimelineView }) {
   return (
@@ -155,18 +175,16 @@ function StageList({ view }: { view: TimelineView }) {
           <li
             key={s.id}
             aria-current={active ? "step" : undefined}
-            className={`flex items-baseline gap-2 border-b border-line py-1.5 ${
-              active ? "font-medium" : s.status === "todo" ? "text-ink-2" : ""
-            }`}
+            className={`py-1.5 ${active ? "font-medium" : s.status === "todo" ? "text-ink-2" : ""}`}
           >
-            <span aria-hidden className="w-4 shrink-0 text-center font-mono text-xs">
-              {active ? "▸" : s.status === "todo" ? "·" : "✓"}
-            </span>
-            <span className="min-w-0 flex-1 truncate">
-              {s.label}
-              {s.stepMax ? <span className="tnum font-mono text-xs"> {s.step}/{s.stepMax}</span> : null}
-            </span>
-            <span className="tnum shrink-0 font-mono text-xs">{time}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="min-w-0 flex-1 truncate">
+                {s.label}
+                {s.stepMax ? <span className="tnum font-mono text-xs"> {s.step}/{s.stepMax}</span> : null}
+              </span>
+              <span className="tnum shrink-0 font-mono text-xs">{time}</span>
+            </div>
+            <StageBar stage={s} />
           </li>
         );
       })}

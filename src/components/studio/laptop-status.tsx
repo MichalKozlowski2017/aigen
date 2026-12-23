@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { MachineStats } from "@/lib/studio/machine";
 import {
   clearJobMarker,
   readJobMarker,
@@ -14,6 +15,55 @@ type Health = "checking" | "online" | "offline";
 
 const HEALTH_INTERVAL_MS = 45_000;
 const JOB_INTERVAL_MS = 4_000;
+const MACHINE_INTERVAL_MS = 5_000;
+
+/** Użycie i temperatury laptopa. null: brak świeżego odczytu. */
+function useMachine(active: boolean): MachineStats | null {
+  const [stats, setStats] = useState<MachineStats | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const read = async () => {
+      if (document.visibilityState !== "visible") return;
+      let next: MachineStats | null = null;
+      try {
+        const res = await fetch("/api/machine", { cache: "no-store" });
+        if (res.ok) next = ((await res.json()) as { machine: MachineStats | null }).machine;
+      } catch {
+        /* brak odczytu pokazujemy jako brak */
+      }
+      if (!cancelled) setStats(next);
+    };
+    void read();
+    const id = window.setInterval(read, MACHINE_INTERVAL_MS);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [active]);
+  return active ? stats : null;
+}
+
+const round = (v: number | null | undefined, unit: string) => (v == null ? "–" : `${Math.round(v)}${unit}`);
+
+function Meter({ label, load, detail }: { label: string; load: number | null; detail: string }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span>{label}</span>
+        <span className="tnum font-mono">{detail}</span>
+      </div>
+      <div aria-hidden className="mt-1 h-1.5 overflow-hidden rounded-full bg-line">
+        <div
+          className="h-full origin-left rounded-full bg-action transition-transform duration-500"
+          style={{ transform: `scaleX(${Math.min(1, (load ?? 0) / 100)})` }}
+        />
+      </div>
+    </div>
+  );
+}
 
 /** Stan laptopa jako mała kropka. Słowa pojawiają się dopiero, gdy coś nie działa albo trwa praca. */
 export function LaptopStatus() {
@@ -21,6 +71,7 @@ export function LaptopStatus() {
   const [health, setHealth] = useState<Health>("checking");
   const [open, setOpen] = useState(false);
   const [finished, setFinished] = useState<JobMarker | null>(null);
+  const machine = useMachine(health === "online");
   const boxRef = useRef<HTMLDivElement>(null);
   const marker = useSyncExternalStore(subscribeJobMarker, readJobMarker, () => null);
 
@@ -131,11 +182,21 @@ export function LaptopStatus() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        aria-label={label}
+        aria-label={machine ? `${label}. Użycie i temperatury` : label}
         className="btn btn-quiet gap-2 px-3 text-xs font-normal text-ink-2"
       >
         <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden />
         {health === "offline" ? <span className="text-danger">Laptop nie odpowiada</span> : null}
+        {machine ? (
+          <span className="tnum flex gap-3 whitespace-nowrap font-mono">
+            {(["gpu", "cpu"] as const).map((k) => (
+              <span key={k}>
+                {k.toUpperCase()} <span className="hidden sm:inline">{round(machine[k]?.load, "%")} </span>
+                {round(machine[k]?.temp, "°")}
+              </span>
+            ))}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <div className="anim-fade absolute right-0 top-full z-50 mt-1 w-64 rounded-lg border border-line bg-surface p-3 text-sm shadow-lg">
@@ -147,6 +208,29 @@ export function LaptopStatus() {
               ? "Sprawdź, czy laptop jest włączony i nie śpi. Panel spróbuje ponownie sam."
               : "Obrazy i filmy liczy Twój laptop z kartą graficzną."}
           </p>
+          {machine ? (
+            <div className="mt-3 space-y-2">
+              <Meter
+                label="Karta graficzna"
+                load={machine.gpu?.load ?? null}
+                detail={`${round(machine.gpu?.load, "%")} · ${round(machine.gpu?.temp, " °C")}`}
+              />
+              <Meter
+                label="Procesor"
+                load={machine.cpu?.load ?? null}
+                detail={`${round(machine.cpu?.load, "%")} · ${round(machine.cpu?.temp, " °C")}`}
+              />
+              {machine.gpu ? (
+                <Meter
+                  label="Pamięć karty"
+                  load={(machine.gpu.memUsedMb / machine.gpu.memTotalMb) * 100}
+                  detail={`${(machine.gpu.memUsedMb / 1024).toFixed(1).replace(".", ",")} z ${Math.round(machine.gpu.memTotalMb / 1024)} GB`}
+                />
+              ) : null}
+            </div>
+          ) : health === "online" ? (
+            <p className="mt-2 text-xs text-ink-2">Brak świeżych odczytów użycia i temperatur.</p>
+          ) : null}
           <Link
             href="/settings"
             onClick={() => setOpen(false)}

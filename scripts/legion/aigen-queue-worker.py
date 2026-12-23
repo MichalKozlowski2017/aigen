@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -52,6 +53,10 @@ LEASE_MS = 120_000
 GALLERY_INDEX = INPUT / "aigen-gallery-index.json"
 GALLERY_INDEX_MAX = 200
 GALLERY_INDEX_VERSION = 1
+# Panel czyta ten plik przez ComfyUI (/userdata/aigen-machine.json).
+METRICS = ROOT / "user" / "default" / "aigen-machine.json"
+METRICS_S = 3.0
+LHM = "http://127.0.0.1:8085/data.json"  # LibreHardwareMonitor
 
 
 def log(msg: str) -> None:
@@ -809,6 +814,62 @@ def advance_one(state: dict[str, Any], path: Path) -> bool:
     return True
 
 
+def read_gpu() -> dict[str, float] | None:
+    out = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ).stdout
+    load, temp, used, total = (float(v) for v in out.splitlines()[0].split(","))
+    return {"load": load, "temp": temp, "memUsedMb": used, "memTotalMb": total}
+
+
+def read_cpu() -> dict[str, float | None]:
+    with urllib.request.urlopen(LHM, timeout=3) as r:
+        stack = [json.loads(r.read().decode("utf-8"))]
+    found: dict[str, float] = {}
+    while stack:
+        node = stack.pop()
+        stack.extend(node.get("Children") or [])
+        if not re.match(r"^/(intel|amd)cpu/", node.get("SensorId") or ""):
+            continue
+        value = re.search(r"\d+(?:[.,]\d+)?", str(node.get("Value") or ""))
+        if value:
+            found[f"{node.get('Type')}|{node.get('Text')}"] = float(value.group().replace(",", "."))
+    temp = found.get("Temperature|CPU Package", found.get("Temperature|Core Max"))
+    return {"load": found.get("Load|CPU Total"), "temp": temp}
+
+
+def write_metrics() -> None:
+    """Brak odczytu zapisujemy jako null: panel ma pokazać brak, a nie starą wartość."""
+    data: dict[str, Any] = {"cpu": None, "gpu": None}
+    for key, read in (("cpu", read_cpu), ("gpu", read_gpu)):
+        try:
+            data[key] = read()
+        except Exception:
+            pass
+    data["at"] = int(time.time() * 1000)
+    tmp = METRICS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, METRICS)
+
+
+def metrics_loop() -> None:
+    while True:
+        try:
+            write_metrics()
+        except OSError:
+            pass  # ComfyUI akurat czyta plik; następny zapis za chwilę
+        time.sleep(METRICS_S)
+
+
 def tick() -> int:
     changed = 0
     for path in list_pipeline_files():
@@ -955,7 +1016,12 @@ def main() -> int:
     ap.add_argument("--once", action="store_true", help="Single tick then exit")
     ap.add_argument("--smoke", action="store_true", help="Run 2-chunk smoke then exit")
     ap.add_argument("--poll", type=float, default=POLL_S, help="Poll interval seconds")
+    ap.add_argument("--metrics-for", type=float, metavar="S", help="Only write machine metrics for S seconds")
     args = ap.parse_args()
+    if args.metrics_for:
+        threading.Thread(target=metrics_loop, daemon=True).start()
+        time.sleep(args.metrics_for)
+        return 0
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     LOG.mkdir(parents=True, exist_ok=True)
 
@@ -975,6 +1041,8 @@ def main() -> int:
         log(f"ONCE changed={n}")
         return 0
 
+    # Osobny wątek, bo sklejanie filmu blokuje pętlę na długo.
+    threading.Thread(target=metrics_loop, daemon=True).start()
     while True:
         try:
             tick()
