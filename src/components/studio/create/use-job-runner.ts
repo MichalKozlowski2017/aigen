@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobProgress } from "@/lib/studio/comfy-client";
 import { shouldFreeBeforeJob, writeLastEngineFamily } from "@/lib/studio/last-engine";
+import { timelineView, type TimelineView } from "@/lib/studio/timeline";
 import type { Recipe } from "@/lib/studio/types";
 import { clearJobMarker, readJobMarker, writeJobMarker } from "../job-marker";
 import { readJson, writeJson } from "../ui/client";
-import { mergeJobProgressWithWs, useComfyWsProgress } from "../use-comfy-ws-progress";
-import { toStudioItem, type MediaRef, type StudioItem } from "./media";
+import { formatDuration, toStudioItem, type MediaRef, type StudioItem } from "./media";
+import { useLiveJob } from "./use-live-job";
 
 /** Wan 2.2: około 2 minut na odcinek, długi film z obróbką trwa długo. */
 const POLL_INTERVAL_MS = 2_000;
@@ -93,12 +94,13 @@ export function submitErrorFrom(data: GenerateErrorPayload, status?: number): Su
 
 function queuedProgress(nodesTotal?: number | null): JobProgress {
   return {
-    percent: 3,
+    percent: null,
     stage: "queued",
     step: null,
     stepMax: null,
     phase: "",
     queuePending: 0,
+    queueAhead: null,
     queueRunning: false,
     currentNodeId: null,
     currentNodeType: null,
@@ -169,11 +171,9 @@ async function freeOnFamilySwitch(
 
 export function useJobRunner({
   kind,
-  comfyUrl,
   onFinished,
 }: {
   kind: "image" | "video";
-  comfyUrl: string | null;
   onFinished: (finished: Finished) => void;
 }) {
   const [run, setRun] = useState<Run | null>(() => {
@@ -209,17 +209,20 @@ export function useJobRunner({
   const promptId = run?.promptId ?? null;
   const pipelineId = run?.pipelineId ?? null;
 
+  const { live, open: openLive, close: closeLive, resume: resumeLive } = useLiveJob(promptId, run !== null);
+
   const end = useCallback((id?: string | null) => {
+    closeLive();
     busyRef.current = false;
     cancelRef.current = false;
     clearJobMarker(id);
     setRun(null);
     setWarning(null);
-  }, []);
+  }, [closeLive]);
 
   /** Oddaje gotowe pliki stronie; pusty wynik i powtórkę z pamięci opisuje słowami. */
   const deliver = useCallback(
-    (all: StudioItem[], recipe: Recipe | null, reused: boolean | undefined) => {
+    (all: StudioItem[], recipe: Recipe | null, reused: boolean | undefined, tookMs: number) => {
       const items = all.filter((item) => item.kind === kind);
       const what = kind === "video" ? "film" : "obraz";
       if (items.length === 0) {
@@ -233,6 +236,8 @@ export function useJobRunner({
         setNote(
           `Ten sam opis, ustawienia i seed: wyszedł ten sam ${what}, nowego pliku nie ma. Zmień opis albo kliknij Wariant.`
         );
+      } else {
+        setNote(`Gotowe. Od kliknięcia do wyniku: ${formatDuration(tookMs)}.`);
       }
       finishedRef.current({ items, recipe, reused: Boolean(reused) });
     },
@@ -278,8 +283,9 @@ export function useJobRunner({
 
         if (job.status === "completed") {
           const recipe = runRef.current?.recipe ?? null;
+          const took = runRef.current ? Date.now() - runRef.current.startedAt : 0;
           end(promptId);
-          deliver(outputsToItems(job.outputs, recipe, job.texts?.[0] ?? null), recipe, job.reused);
+          deliver(outputsToItems(job.outputs, recipe, job.texts?.[0] ?? null), recipe, job.reused, took);
           return;
         }
         if (job.status === "failed") {
@@ -408,9 +414,10 @@ export function useJobRunner({
 
         if (job.status === "completed") {
           const recipe = runRef.current?.recipe ?? null;
+          const took = runRef.current ? Date.now() - runRef.current.startedAt : 0;
           forget();
           end(runRef.current?.promptId);
-          deliver(outputsToItems(job.outputs, recipe, null), recipe, false);
+          deliver(outputsToItems(job.outputs, recipe, null), recipe, false, took);
           return;
         }
         if (job.status === "failed") {
@@ -454,7 +461,7 @@ export function useJobRunner({
   const active = run !== null;
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [active]);
 
@@ -472,7 +479,7 @@ export function useJobRunner({
 
   /** Uruchamia zadanie. Gdy inne trwa, nic nie robi: nie da się go przypadkiem zgubić. */
   const start = useCallback(
-    async (draft: Recipe | null, submit: () => Promise<Submitted>) => {
+    async (draft: Recipe | null, submit: (clientId: string) => Promise<Submitted>) => {
       if (busyRef.current) return;
       busyRef.current = true;
       cancelRef.current = false;
@@ -492,7 +499,7 @@ export function useJobRunner({
       });
       try {
         await freeOnFamilySwitch(kind, setNote);
-        const sent = await submit();
+        const sent = await submit(await openLive());
         writeLastEngineFamily(kind);
         if (sent.promptId) {
           writeJobMarker({ kind, promptId: sent.promptId, startedAt: Date.now() });
@@ -524,7 +531,7 @@ export function useJobRunner({
         );
       }
     },
-    [kind, end, postCancel]
+    [kind, end, postCancel, openLive]
   );
 
   /** Podejmuje zadanie, które już trwa na laptopie (powrót na stronę, odświeżenie). */
@@ -534,6 +541,7 @@ export function useJobRunner({
       busyRef.current = true;
       cancelRef.current = false;
       // Czas liczymy od prawdziwego startu, jeśli ta przeglądarka go pamięta.
+      resumeLive(job.promptId);
       const marker = readJobMarker();
       const startedAt = marker?.promptId === job.promptId ? marker.startedAt : Date.now();
       setNow(Date.now());
@@ -549,7 +557,7 @@ export function useJobRunner({
       });
       writeJobMarker({ kind, promptId: job.promptId, startedAt });
     },
-    [kind]
+    [kind, resumeLive]
   );
 
   const cancel = useCallback(() => {
@@ -560,13 +568,12 @@ export function useJobRunner({
     if (current.promptId) void postCancel(current.promptId);
   }, [postCancel]);
 
-  const overlay = useComfyWsProgress(comfyUrl, promptId, Boolean(promptId));
-  const liveRun: Run | null = run
-    ? { ...run, progress: mergeJobProgressWithWs(run.progress, overlay) }
-    : null;
+  const view = run && live ? wholeFilm(timelineView(live, now), run.chunkInfo) : null;
 
   return {
-    run: liveRun,
+    run,
+    /** Etapy, procent i czas z prawdziwych zdarzeń; null, dopóki ich nie ma. */
+    view,
     elapsedMs: run ? Math.max(0, now - run.startedAt) : 0,
     error,
     setError,
@@ -581,8 +588,23 @@ export function useJobRunner({
 
 export type JobRunner = ReturnType<typeof useJobRunner>;
 
-/** Etap pracy słowami ciemni, bez nazw technicznych. */
-export function phaseLabel(run: Run, kind: "image" | "video"): string {
+/** Długi film Wan: procent i czas całości, a nie samego odcinka. */
+function wholeFilm(view: TimelineView, chunk: ChunkInfo | null): TimelineView {
+  if (!chunk || chunk.total <= 1) return view;
+  const { index, total } = chunk;
+  return {
+    ...view,
+    percent:
+      view.percent === null ? null : Math.min(99, Math.floor(((index - 1 + view.percent / 100) / total) * 100)),
+    remainingMs:
+      view.remainingMs === null || view.totalMs === null
+        ? null
+        : view.remainingMs + (total - index) * view.totalMs,
+  };
+}
+
+/** Bieżący etap słowami, bez nazw technicznych. */
+export function phaseLabel(run: Run, view: TimelineView | null): string {
   if (run.cancelling) return "Anuluję…";
   if (run.status === "submitting") return "Wysyłam do laptopa…";
   const p = run.progress;
@@ -590,29 +612,32 @@ export function phaseLabel(run: Run, kind: "image" | "video"): string {
     run.chunkInfo && run.chunkInfo.total > 1
       ? `Odcinek ${run.chunkInfo.index} z ${run.chunkInfo.total} · `
       : "";
-  const steps = p?.step != null && p.stepMax ? ` · krok ${p.step} z ${p.stepMax}` : "";
+  const active = view?.active;
+  if (active) {
+    return `${chunk}${active.label}${active.stepMax ? ` · krok ${active.step} z ${active.stepMax}` : ""}`;
+  }
+  if (view?.percent === 100) return "Odbieram plik";
+  const next = view?.stages.find((s) => s.status === "todo");
+  if (next && view?.started) return `${chunk}${next.label}`;
+  if (view?.started && !next) return `${chunk}gotowy`;
   switch (p?.stage) {
     case "queued":
-      return p.queuePending > 1 ? "Czeka w kolejce" : "Zaraz zaczynam";
-    case "loading":
-      return `${chunk}Wczytuję model`;
-    case "prep":
-      return `${chunk}Przygotowuję`;
-    case "sampling":
-      return `${chunk}${kind === "image" ? "Wywołuję obraz" : "Tworzę klatki"}${steps}`;
-    case "vae":
-      return `${chunk}Utrwalam`;
-    case "saving":
-      return `${chunk}Zapisuję`;
+      return p.queueAhead ? `Czeka w kolejce, wcześniej: ${p.queueAhead}` : "Zaraz zaczynam";
     case "stitch":
       return "Sklejam odcinki";
     case "rife":
       return "Wygładzam ruch";
     case "upscale":
       return "Powiększam film";
-    default: {
-      if (run.status === "queued") return "Zaraz zaczynam";
-      return `${chunk}${kind === "image" ? "Wywołuję obraz" : "Tworzę film"}`;
-    }
+    default:
+      return run.status === "queued" ? "Zaraz zaczynam" : `${chunk}Laptop liczy, czekam na szczegóły`;
   }
+}
+
+/** „zostało ok. 0:24” albo powód, dla którego nie da się tego powiedzieć. */
+export function remainingLabel(view: TimelineView | null): string | null {
+  if (!view?.started || view.percent === 100) return null;
+  if (view.late) return "trwa dłużej niż zwykle";
+  if (view.remainingMs === null) return "czas poznam po pierwszym takim zadaniu";
+  return `zostało ok. ${formatDuration(view.remainingMs)}`;
 }

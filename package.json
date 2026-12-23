@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "smoke:wan22-chunks": "npx --yes tsx scripts/smoke-wan22-chunks.ts",
+    "smoke:timeline": "npx --yes tsx scripts/smoke-timeline.ts",
     "smoke:workflows": "npx --yes tsx scripts/smoke-workflows.ts",
     "smoke:comfy-errors": "npx --yes tsx scripts/smoke-comfy-errors.ts"
   },

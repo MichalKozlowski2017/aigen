@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       await buildWorkflow(bodyForComfy);
     const result = await enqueuePrompt(
       workflow,
-      undefined,
+      parsed.data.clientId,
       buildRecipe({ ...parsed.data, seed, startImage }, engine)
     );
     const boostWarnings = [

@@ -114,6 +114,13 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** „8 s”, „1 min 05 s”. */
+export function formatDuration(ms: number): string {
+  if (ms < 950) return "<1 s";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
 /** Krótka metryczka wyniku: model, wymiary, czas filmu. Seed pokazujemy osobno. */
 export function recipeFacts(recipe: Recipe | null): string[] {
   if (!recipe) return [];

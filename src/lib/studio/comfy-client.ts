@@ -1,16 +1,9 @@
 import { friendlyComfyError, formatFriendlyErrorLines } from "./comfy-errors";
 import { normalizeComfyMediaRef } from "./comfy-media";
 import {
-  classifyNodeType,
   formatPolishPhase,
-  percentForStage,
   type ProgressStage,
 } from "./comfy-progress";
-import {
-  ensureLiveProgressFeed,
-  getCachedExecutingNode,
-  getCachedLiveProgress,
-} from "./comfy-progress-live";
 import { getComfyUrl, getComfyUrlAsync } from "./config";
 import type { ComfyHealth, Recipe } from "./types";
 
@@ -276,7 +269,7 @@ export async function getHistory(
 }
 
 export type JobProgress = {
-  /** 0–100; null = nieznany / indeterminate (nie kłam 25%) */
+  /** 100 po zakończeniu, inaczej null: procent na żywo liczy timeline.ts */
   percent: number | null;
   phase: string;
   /** Klucz etapu do UI / pipeline */
@@ -286,6 +279,8 @@ export type JobProgress = {
   /** Sampling max (Comfy WS progress.max) */
   stepMax: number | null;
   queuePending: number;
+  /** Ile zadań policzy się przed tym; null, gdy nie czeka. */
+  queueAhead: number | null;
   queueRunning: boolean;
   currentNodeId: string | null;
   currentNodeType: string | null;
@@ -324,6 +319,7 @@ export function emptyProgress(partial?: Partial<JobProgress>): JobProgress {
     step: null,
     stepMax: null,
     queuePending: 0,
+    queueAhead: null,
     queueRunning: false,
     currentNodeId: null,
     currentNodeType: null,
@@ -419,22 +415,6 @@ function workflowNodeCount(promptObj: unknown): number | null {
   return keys.length > 0 ? keys.length : null;
 }
 
-function classTypeFromWorkflow(
-  promptObj: unknown,
-  nodeId: string | null
-): string | null {
-  if (!nodeId || !promptObj || typeof promptObj !== "object") return null;
-  const rec = promptObj as Record<string, unknown>;
-  const wf =
-    rec.prompt && typeof rec.prompt === "object"
-      ? (rec.prompt as Record<string, unknown>)
-      : rec;
-  const node = wf[nodeId];
-  if (!node || typeof node !== "object") return null;
-  const ct = (node as { class_type?: string }).class_type;
-  return ct ?? null;
-}
-
 export function parseHistoryProgress(entry: unknown): {
   failed: boolean;
   completed: boolean;
@@ -508,40 +488,12 @@ function buildRunningProgress(opts: {
   nodesTotal?: number | null;
   executionStartMs?: number | null;
 }): JobProgress {
-  const live = getCachedLiveProgress(opts.promptId);
-  const nodeId =
-    getCachedExecutingNode(opts.promptId) ?? live?.nodeId ?? null;
-  const nodeType = classTypeFromWorkflow(opts.workflow, nodeId);
-  const stage: ProgressStage =
-    live && live.max > 0
-      ? "sampling"
-      : classifyNodeType(nodeType);
-  const step = live && live.max > 0 ? live.value : null;
-  const stepMax = live && live.max > 0 ? live.max : null;
-  const percent = percentForStage({
-    stage,
-    step,
-    stepMax,
-    nodesDone: opts.nodesDone ?? null,
-    nodesTotal: opts.nodesTotal ?? null,
-  });
+  const stage: ProgressStage = "running";
   return emptyProgress({
-    percent,
     stage,
-    step,
-    stepMax,
-    phase: formatPolishPhase({
-      stage,
-      nodeType,
-      step,
-      stepMax,
-      nodesDone: opts.nodesDone,
-      nodesTotal: opts.nodesTotal,
-    }),
+    phase: formatPolishPhase({ stage }),
     queuePending: opts.queuePending,
     queueRunning: true,
-    currentNodeId: nodeId,
-    currentNodeType: nodeType,
     nodesDone: opts.nodesDone ?? null,
     nodesTotal: opts.nodesTotal ?? null,
     executionStartMs: opts.executionStartMs ?? null,
@@ -568,16 +520,12 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
         runningPrompt = row[2] ?? null;
       }
     }
-    pending.forEach((row, i) => {
-      if (Array.isArray(row) && row[1] === promptId) pendingIndex = i;
-    });
+    // ComfyUI oddaje kolejkę jako kopiec, kolejność wyznacza numer zadania.
+    const order = [...pending].sort((a, b) => Number(a[0]) - Number(b[0]));
+    pendingIndex = order.findIndex((row) => row[1] === promptId);
+    if (pendingIndex >= 0) pendingIndex += running.length;
   } catch {
     // ignore queue errors
-  }
-
-  // Live sampling/node z Comfy WS (gdy tunel pozwala) — bez sztucznego 25%
-  if (queueRunning || pendingIndex >= 0) {
-    await ensureLiveProgressFeed(queueRunning ? 700 : 0);
   }
 
   try {
@@ -704,10 +652,10 @@ export async function getJobStatus(promptId: string): Promise<JobStatus> {
       status: "queued",
       outputs: [],
       progress: emptyProgress({
-        percent: percentForStage({ stage }),
         stage,
         phase: formatPolishPhase({ stage, queueAhead: ahead }),
         queuePending,
+        queueAhead: ahead,
         queueRunning: false,
       }),
     };

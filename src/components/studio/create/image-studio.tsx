@@ -191,10 +191,8 @@ function RatioIcon({ ratio }: { ratio: string }) {
 
 export function ImageStudio({
   defaultModel,
-  comfyUrl,
 }: {
   defaultModel: string;
-  comfyUrl: string | null;
 }) {
   const router = useRouter();
   const isDesktop = useIsDesktop();
@@ -239,7 +237,7 @@ export function ImageStudio({
     [addFront, refresh]
   );
 
-  const runner = useJobRunner({ kind: "image", comfyUrl, onFinished });
+  const runner = useJobRunner({ kind: "image", onFinished });
   const { run, start, adopt, setNote, setError: setRunError } = runner;
   const busy = run !== null;
 
@@ -292,12 +290,13 @@ export function ImageStudio({
       };
       setWatchRun(true);
       setComparing(false);
-      void start(draft, async () => {
+      void start(draft, async (clientId) => {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             kind: "image",
+            clientId,
             prompt: f.prompt,
             negativePrompt: engine.supportsNegative ? f.negative : "",
             model: f.model,
@@ -719,6 +718,7 @@ export function ImageStudio({
       <Stage
         kind="image"
         run={showRun}
+        view={runner.view}
         elapsedMs={runner.elapsedMs}
         item={current}
         compare={compareItem}
