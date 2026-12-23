@@ -193,26 +193,18 @@ async function persistToComfy(
   return false;
 }
 
-/** Checkpoint-y: zmiana chunka / promptu / statusu terminalnego — warto verify. */
-function isDurableCheckpoint(
-  prev: VideoPipelineState | undefined,
-  next: VideoPipelineState
-): boolean {
-  if (!prev) return true;
-  if (prev.status !== next.status) return true;
-  if (prev.chunkIndex !== next.chunkIndex) return true;
-  if (prev.currentPromptId !== next.currentPromptId) return true;
-  if (prev.clips.length !== next.clips.length) return true;
-  return false;
-}
+/**
+ * Skrót tego, co ostatnio zapisaliśmy na laptopie albo stamtąd wczytaliśmy. Porównujemy z nim,
+ * a nie z pamięcią, bo ta trzyma ten sam obiekt i zmian w miejscu nie widać.
+ */
+const saved = new Map<string, string>();
 
-async function persist(
-  state: VideoPipelineState,
-  options?: { durable?: boolean }
-): Promise<void> {
-  const prev = store().get(state.id);
-  // Pamięć trzyma ten sam obiekt, więc zmiany w miejscu nie widać: wtedy trzeba durable.
-  const checkpoint = options?.durable || isDurableCheckpoint(prev, state);
+const checkpointOf = (s: VideoPipelineState): string =>
+  [s.status, s.chunkIndex, s.currentPromptId, s.clips.length, s.advancingUntil ?? 0].join("|");
+
+async function persist(state: VideoPipelineState): Promise<void> {
+  const mark = checkpointOf(state);
+  const checkpoint = saved.get(state.id) !== mark;
   state.updatedAt = Date.now();
   store().set(state.id, state);
   try {
@@ -224,7 +216,7 @@ async function persist(
   // Durable tylko na checkpointach (enqueue / chunk done / stitch / fail) —
   // progress tick nie spamuje Comfy, a cold start i tak wznawia z ostatniego checkpointu.
   if (checkpoint) {
-    await persistToComfy(state, { verify: true });
+    if (await persistToComfy(state, { verify: true })) saved.set(state.id, mark);
     store().set(state.id, state);
     try {
       await fs.writeFile(tmpPath(state.id), JSON.stringify(state), "utf8");
@@ -269,8 +261,10 @@ async function loadPersisted(id: string): Promise<VideoPipelineState | null> {
 
   const fromComfy = await loadFromComfy(id);
   if (fromComfy) {
-    // Po cold start: lease z martwego instance nie może blokować c1/stitch
-    fromComfy.advancingUntil = undefined;
+    saved.set(id, checkpointOf(fromComfy));
+    // Lease sklejania z martwego instance nie może blokować. Lease zlecania zostaje:
+    // bez niego dwa instance zlecają ten sam odcinek.
+    if (fromComfy.status === "stitching") fromComfy.advancingUntil = undefined;
     store().set(id, fromComfy);
     try {
       await fs.mkdir(tmpDir(), { recursive: true });
@@ -358,6 +352,7 @@ async function enqueueChunk(
   state.cursorStart = ensured.startImage;
   state.chunkIndex = chunkIndex;
   state.currentPromptId = result.promptId;
+  state.advancingUntil = undefined; // zlecone: worker może przejąć film, gdy panel zniknie
   state.status = "running";
   const engineLabel = engineLabelFromId(state.engine);
   const displayChunk = chunkIndex + 1;
@@ -575,6 +570,15 @@ async function advancePipelineUnlocked(
     await persist(state);
     return state;
   }
+
+  // Worker albo inny instance mógł już pójść dalej: wtedy bierzemy jego stan.
+  const fresh = await loadFromComfy(id);
+  if (fresh && checkpointOf(fresh) !== saved.get(id)) {
+    saved.set(id, checkpointOf(fresh));
+    store().set(id, fresh);
+    return fresh;
+  }
+  if (state.advancingUntil && state.advancingUntil > Date.now()) return state;
 
   // completed chunk — lease zanim enqueue/stitch
   state.advancingUntil = Date.now() + 120_000;
@@ -954,7 +958,7 @@ async function startSceneFilm(rawBody: GenerateBody): Promise<StartPipelineResul
     modelNegative: body.negativePrompt,
     promptBoostWarnings: warnings,
   };
-  await persist(state, { durable: true });
+  await persist(state);
   if (!state.durableSavedAt) {
     throw new Error("Nie udało się zapisać planu filmu na laptopie. Spróbuj jeszcze raz.");
   }
@@ -962,11 +966,11 @@ async function startSceneFilm(rawBody: GenerateBody): Promise<StartPipelineResul
     const sent = await enqueuePrompt(graphs[0]!, body.clientId);
     state.currentPromptId = sent.promptId;
     state.advancingUntil = undefined;
-    await persist(state, { durable: true });
+    await persist(state);
   } catch (err) {
     state.status = "failed";
     state.error = err instanceof Error ? err.message : "Nie udało się zlecić pierwszej sceny";
-    await persist(state, { durable: true });
+    await persist(state);
     throw err;
   }
   return { pipeline: state, warnings };
