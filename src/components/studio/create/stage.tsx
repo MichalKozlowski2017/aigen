@@ -15,11 +15,14 @@ import {
 import {
   formatDuration,
   formatElapsed,
+  formatExact,
   itemUrl,
+  readTiming,
   recipeFacts,
   styleLabels,
   type StudioItem,
 } from "./media";
+import type { JobTiming } from "@/lib/studio/job-timing";
 import type { StageView, TimelineView } from "@/lib/studio/timeline";
 import { phaseLabel, remainingLabel, type Run } from "./use-job-runner";
 
@@ -314,6 +317,38 @@ export type ResultActions = {
   onLockSeed?: (seed: number) => void;
 };
 
+/** Po zakończeniu: ile trwało i co ile zajęło. Pasek to udział w całości. */
+function TimingSummary({ timing }: { timing: JobTiming }) {
+  const whole = timing.totalMs ?? timing.rows.reduce((a, r) => a + (r.ms ?? 0), 0);
+  return (
+    <details open className="text-sm">
+      <summary className="tnum min-h-8 cursor-pointer py-1 font-medium">
+        {timing.totalMs !== null
+          ? `Całość: ${formatExact(timing.totalMs)}`
+          : "Czasy etapów (początku zadania ta przeglądarka nie widziała)"}
+      </summary>
+      <ul className="grid grid-cols-2 gap-x-4 gap-y-1 sm:gap-x-6 xl:grid-cols-4">
+        {timing.rows.map((r) => (
+          <li key={r.label} className="min-w-0">
+            <div className="flex items-baseline gap-2 text-xs">
+              <span className="min-w-0 flex-1 truncate" title={r.label}>{r.label}</span>
+              <span className="tnum shrink-0 font-mono">
+                {r.cached ? "z pamięci" : r.ms === null ? "brak pomiaru" : formatExact(r.ms)}
+              </span>
+            </div>
+            <div aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-line">
+              <div
+                className="h-full origin-left rounded-full bg-action"
+                style={{ transform: `scaleX(${whole > 0 ? Math.min(1, (r.ms ?? 0) / whole) : 0})` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** Metryczka i akcje pod wynikiem: to, czego trzeba do następnej próby. */
 export function ResultBar({
   item,
@@ -332,6 +367,7 @@ export function ResultBar({
   lockedSeed: number | null;
 }) {
   const [showExpanded, setShowExpanded] = useState(false);
+  const timing = readTiming(item);
   const recipe = item.recipe;
   const facts = recipeFacts(recipe);
   const styles = styleLabels(recipe);
@@ -445,6 +481,7 @@ export function ResultBar({
           <IconExpand /> Powiększ
         </button>
       </div>
+      {timing && !comparing ? <TimingSummary timing={timing} /> : null}
     </div>
   );
 }
