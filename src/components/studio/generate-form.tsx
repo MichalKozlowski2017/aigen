@@ -954,7 +954,7 @@ export function GenerateForm({
               : imageSpec?.supportsNegative
                 ? negativePrompt
                 : "",
-          model,
+          ...(kind === "image" ? { model } : {}),
           width: submitWidth,
           height: submitHeight,
           seed,

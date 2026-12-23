@@ -87,6 +87,12 @@ async function main(): Promise<void> {
   assert(video.modelPrompt === "a horse", "styles: nie dotyczą wideo");
   assert(togglePromptStyle(["photoreal", "cinematic"], "phone").join() === "photoreal,phone", "styles: wykluczanie");
 
+  // Formularz wideo nie ma modelu obrazu: pusty nie może blokować zadania.
+  for (const videoEngine of ["ltx", "wan"]) {
+    const parsed = generateBodySchema.safeParse({ kind: "video", prompt: "a horse", model: "", videoEngine, startImage: "kon.png" });
+    assert(parsed.success && parsed.data.model === undefined, `${videoEngine}: pusty model`);
+  }
+
   const ltx = (await buildWorkflow(generateBodySchema.parse(cases[5]))).workflow;
   assert(ltx["398:362"].inputs.value === 4, "ltx: duration");
   assert(ltx["398:372"].inputs.value === 1152 && ltx["398:360"].inputs.value === 768, "ltx: size");
