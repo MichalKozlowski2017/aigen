@@ -84,6 +84,15 @@ async function main() {
   const scaled = estimate(learned, big, buildPlan(big));
   assert(scaled["7"]!.step === 1000 && scaled["1"]!.ms === 2000, "inny rozmiar: skalujemy tylko liczenie");
 
+  // Paski etapów: szacunek nie wyprzedza następnego kroku.
+  const bars = new JobTracker("p");
+  bars.handle({ type: "execution_start" }, 0);
+  bars.handle(state({ 7: ["running", 0, 25] }), 0);
+  bars.handle(state({ 7: ["running", 1, 25] }), 3000);
+  const barLive = applyState(applyInit(null, { promptId: "p", video: false, nodes, estimates: estimate(learned, graph, nodes) }), bars.snapshot(3000), 3000);
+  const bar = timelineView(barLive, 60_000).active!;
+  assert(Math.abs(bar.confirmed - 0.2) < 0.001 && bar.expected! > 0.2 && bar.expected! < 3500 / 15000, `pasek etapu ${bar.confirmed} ${bar.expected}`);
+
   // Dołączenie w trakcie: kroki tak, procent nie.
   const late = new JobTracker("p");
   late.handle(state({ 1: ["finished", 1, 1], 7: ["running", 5, 25] }), 0);

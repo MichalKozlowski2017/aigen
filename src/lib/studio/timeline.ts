@@ -280,6 +280,10 @@ export type StageView = {
   typicalMs: number | null;
   step: number | null;
   stepMax: number | null;
+  /** Część etapu potwierdzona przez ComfyUI (0–1). */
+  confirmed: number;
+  /** Dokąd etap powinien dojść według czasu (0–1); null, gdy nie ma pomiarów. */
+  expected: number | null;
 };
 
 export type TimelineView = {
@@ -321,7 +325,7 @@ function runningProgress(
   stage: StageId | null,
   est: NodeEstimate | undefined,
   elapsed: number | null
-): { left: number | null; fraction: number; late: boolean } {
+): { left: number | null; fraction: number; expected: number | null; late: boolean } {
   const k = run.value;
   const n = run.max;
   if (isSampler(stage) && n > 1) {
@@ -329,22 +333,25 @@ function runningProgress(
       k >= 2 && run.firstMs !== null && run.lastMs !== null ? (run.lastMs - run.firstMs) / (k - 1) : null;
     const step = measured ?? est?.step ?? null;
     const first = run.firstMs ?? est?.first ?? step;
-    if (step === null || first === null) return { left: null, fraction: k / n, late: false };
+    if (step === null || first === null) return { left: null, fraction: k / n, expected: null, late: false };
     const total = first + (n - 1) * step;
     const fraction = k < 1 ? 0 : (first + (k - 1) * step) / total;
-    if (elapsed === null) return { left: total * (1 - fraction), fraction, late: false };
+    if (elapsed === null) return { left: total * (1 - fraction), fraction, expected: fraction, late: false };
     const since = k < 1 ? elapsed : run.lastMs !== null ? elapsed - run.lastMs : 0;
     const now = k >= n ? 0 : k < 1 ? first : step;
     return {
       left: Math.max(0, now - since) + Math.max(0, n - Math.max(k, 0) - 1) * step,
       fraction,
+      // Szacunek nigdy nie wyprzedza kroku, którego ComfyUI jeszcze nie potwierdziło.
+      expected: fraction + (Math.min(since, now * 0.95) / total),
       late: since > now * 1.5 + 2000,
     };
   }
-  if (!est) return { left: null, fraction: 0, late: false };
+  if (!est) return { left: null, fraction: 0, expected: null, late: false };
   return {
     left: elapsed === null ? est.ms : Math.max(0, est.ms - elapsed),
     fraction: 0,
+    expected: elapsed === null || est.ms <= 0 ? null : Math.min(0.95, elapsed / est.ms),
     late: elapsed !== null && elapsed > est.ms * 1.5 + 2000,
   };
 }
@@ -362,6 +369,7 @@ export function timelineView(job: LiveJob, now: number): TimelineView {
   let confirmed = 0;
   let left: number | null = 0;
   let late = false;
+  let current: ReturnType<typeof runningProgress> | null = null;
   for (const node of nodes) {
     if (cached.has(node.id)) continue;
     const est = estimates[node.id];
@@ -373,6 +381,7 @@ export function timelineView(job: LiveJob, now: number): TimelineView {
       confirmed += est?.ms ?? 0;
     } else if (isRunning) {
       const p = runningProgress(running, node.stage, est, elapsed);
+      current = p;
       confirmed += (est?.ms ?? 0) * p.fraction;
       late = p.late;
       if (p.left === null && node.stage) left = null;
@@ -401,6 +410,14 @@ export function timelineView(job: LiveJob, now: number): TimelineView {
           ? "done"
           : "todo";
     const spent = known.reduce((a, b) => a + b, 0) + (active ? (elapsed ?? 0) : 0);
+    // Etap z kilku węzłów: każdy waży tyle, ile zwykle trwa.
+    const typicalMs = typical.every((ms) => ms !== undefined)
+      ? typical.reduce<number>((a, b) => a + b!, 0)
+      : null;
+    const share = (node: PlanNode) =>
+      typicalMs ? (estimates[node.id]?.ms ?? 0) / typicalMs : 1 / live.length;
+    const before = finished.reduce((a, n) => a + share(n), 0);
+    const complete = status === "done" || status === "cached";
     stages.push({
       id,
       label: stageLabel(id, job.video, twoPasses, hasUpscale),
@@ -409,9 +426,12 @@ export function timelineView(job: LiveJob, now: number): TimelineView {
         status === "todo" || status === "cached" || known.length < finished.length || (active && elapsed === null)
           ? null
           : spent,
-      typicalMs: typical.every((ms) => ms !== undefined) ? typical.reduce<number>((a, b) => a + b!, 0) : null,
+      typicalMs,
       step: active && isSampler(id) && running!.max > 1 ? running!.value : null,
       stepMax: active && isSampler(id) && running!.max > 1 ? running!.max : null,
+      confirmed: complete ? 1 : Math.min(1, before + (active ? share(active) * (current?.fraction ?? 0) : 0)),
+      expected:
+        active && current?.expected != null ? Math.min(1, before + share(active) * current.expected) : null,
     });
   }
 
