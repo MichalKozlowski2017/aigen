@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobProgress } from "@/lib/studio/comfy-client";
 import { shouldFreeBeforeJob, writeLastEngineFamily } from "@/lib/studio/last-engine";
-import { timelineView, type TimelineView } from "@/lib/studio/timeline";
+import { jobTiming, laptopStart } from "@/lib/studio/job-timing";
+import { timelineView, type LiveJob, type TimelineView } from "@/lib/studio/timeline";
 import type { Recipe } from "@/lib/studio/types";
 import { clearJobMarker, readJobMarker, writeJobMarker } from "../job-marker";
 import { readJson, writeJson } from "../ui/client";
-import { formatDuration, toStudioItem, type MediaRef, type StudioItem } from "./media";
+import { formatDuration, formatExact, saveTiming, toStudioItem, type MediaRef, type StudioItem } from "./media";
 import { useLiveJob } from "./use-live-job";
 
 /** Wan 2.2: około 2 minut na odcinek, długi film z obróbką trwa długo. */
@@ -34,6 +35,8 @@ export type Run = {
   pipelineId: string | null;
   progress: JobProgress | null;
   startedAt: number;
+  /** Czy startedAt to prawdziwe kliknięcie, a nie chwila powrotu do zadania. */
+  startKnown: boolean;
   chunkInfo: ChunkInfo | null;
   recipe: Recipe | null;
   cancelling: boolean;
@@ -136,14 +139,14 @@ function outputsToItems(
     .filter((item): item is StudioItem => item !== null);
 }
 
-function readStoredPipeline(): string | null {
-  const stored = readJson<{ pipelineId?: string; savedAt?: number }>(PIPELINE_STORAGE_KEY);
+function readStoredPipeline(): { pipelineId: string; startedAt?: number } | null {
+  const stored = readJson<{ pipelineId?: string; savedAt?: number; startedAt?: number }>(PIPELINE_STORAGE_KEY);
   if (!stored?.pipelineId) return null;
   if (stored.savedAt && Date.now() - stored.savedAt > POLL_MAX_MS) {
     writeJson(PIPELINE_STORAGE_KEY, null);
     return null;
   }
-  return stored.pipelineId;
+  return { pipelineId: stored.pipelineId, startedAt: stored.startedAt };
 }
 
 /** Zwalnia pamięć laptopa przy przejściu obraz ↔ wideo (modele nie mieszczą się naraz). */
@@ -178,14 +181,15 @@ export function useJobRunner({
 }) {
   const [run, setRun] = useState<Run | null>(() => {
     // Długi film Wan: po odświeżeniu wracamy do niego po zapisanym identyfikatorze.
-    const pipelineId = kind === "video" ? readStoredPipeline() : null;
-    return pipelineId
+    const stored = kind === "video" ? readStoredPipeline() : null;
+    return stored
       ? {
           status: "running",
           promptId: null,
-          pipelineId,
+          pipelineId: stored.pipelineId,
           progress: null,
-          startedAt: Date.now(),
+          startedAt: stored.startedAt ?? Date.now(),
+          startKnown: stored.startedAt !== undefined,
           chunkInfo: null,
           recipe: null,
           cancelling: false,
@@ -211,6 +215,15 @@ export function useJobRunner({
 
   const { live, open: openLive, close: closeLive, resume: resumeLive } = useLiveJob(promptId, run !== null);
 
+  /** Ostatni stan każdego zadania tego uruchomienia (odcinki Wan) i start pierwszego. */
+  const jobsRef = useRef(new Map<string, LiveJob>());
+  const laptopAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!live?.state) return;
+    if (jobsRef.current.size === 0) laptopAtRef.current = laptopStart(live);
+    jobsRef.current.set(live.promptId, live);
+  }, [live]);
+
   const end = useCallback((id?: string | null) => {
     closeLive();
     busyRef.current = false;
@@ -222,7 +235,7 @@ export function useJobRunner({
 
   /** Oddaje gotowe pliki stronie; pusty wynik i powtórkę z pamięci opisuje słowami. */
   const deliver = useCallback(
-    (all: StudioItem[], recipe: Recipe | null, reused: boolean | undefined, tookMs: number) => {
+    (all: StudioItem[], recipe: Recipe | null, reused: boolean | undefined, ran: Run | null) => {
       const items = all.filter((item) => item.kind === kind);
       const what = kind === "video" ? "film" : "obraz";
       if (items.length === 0) {
@@ -237,7 +250,15 @@ export function useJobRunner({
           `Ten sam opis, ustawienia i seed: wyszedł ten sam ${what}, nowego pliku nie ma. Zmień opis albo kliknij Wariant.`
         );
       } else {
-        setNote(`Gotowe. Od kliknięcia do wyniku: ${formatDuration(tookMs)}.`);
+        const timing = jobTiming(
+          [...jobsRef.current.values()],
+          ran?.chunkInfo?.total ?? 1,
+          ran?.startKnown ? ran.startedAt : null,
+          laptopAtRef.current,
+          Date.now()
+        );
+        if (timing) saveTiming(items.map((i) => i.ref), timing);
+        setNote(timing?.totalMs != null ? `Gotowe w ${formatExact(timing.totalMs)}.` : "Gotowe.");
       }
       finishedRef.current({ items, recipe, reused: Boolean(reused) });
     },
@@ -283,9 +304,9 @@ export function useJobRunner({
 
         if (job.status === "completed") {
           const recipe = runRef.current?.recipe ?? null;
-          const took = runRef.current ? Date.now() - runRef.current.startedAt : 0;
+          const ran = runRef.current;
           end(promptId);
-          deliver(outputsToItems(job.outputs, recipe, job.texts?.[0] ?? null), recipe, job.reused, took);
+          deliver(outputsToItems(job.outputs, recipe, job.texts?.[0] ?? null), recipe, job.reused, ran);
           return;
         }
         if (job.status === "failed") {
@@ -353,7 +374,11 @@ export function useJobRunner({
     let misses = 0;
     const started = Date.now();
 
-    writeJson(PIPELINE_STORAGE_KEY, { pipelineId, savedAt: Date.now() });
+    writeJson(PIPELINE_STORAGE_KEY, {
+      pipelineId,
+      savedAt: Date.now(),
+      startedAt: runRef.current?.startKnown ? runRef.current.startedAt : undefined,
+    });
     const forget = () => writeJson(PIPELINE_STORAGE_KEY, null);
 
     const again = (ms: number) => {
@@ -414,10 +439,10 @@ export function useJobRunner({
 
         if (job.status === "completed") {
           const recipe = runRef.current?.recipe ?? null;
-          const took = runRef.current ? Date.now() - runRef.current.startedAt : 0;
+          const ran = runRef.current;
           forget();
           end(runRef.current?.promptId);
-          deliver(outputsToItems(job.outputs, recipe, null), recipe, false, took);
+          deliver(outputsToItems(job.outputs, recipe, null), recipe, false, ran);
           return;
         }
         if (job.status === "failed") {
@@ -486,13 +511,17 @@ export function useJobRunner({
       setError(null);
       setWarning(null);
       setNote(null);
-      setNow(Date.now());
+      jobsRef.current.clear();
+      laptopAtRef.current = null;
+      const clickedAt = Date.now();
+      setNow(clickedAt);
       setRun({
         status: "submitting",
         promptId: null,
         pipelineId: null,
         progress: null,
-        startedAt: Date.now(),
+        startedAt: clickedAt,
+        startKnown: true,
         chunkInfo: null,
         recipe: draft,
         cancelling: false,
@@ -502,7 +531,7 @@ export function useJobRunner({
         const sent = await submit(await openLive());
         writeLastEngineFamily(kind);
         if (sent.promptId) {
-          writeJobMarker({ kind, promptId: sent.promptId, startedAt: Date.now() });
+          writeJobMarker({ kind, promptId: sent.promptId, startedAt: clickedAt });
         }
         setRun((prev) =>
           prev
@@ -543,7 +572,10 @@ export function useJobRunner({
       // Czas liczymy od prawdziwego startu, jeśli ta przeglądarka go pamięta.
       resumeLive(job.promptId);
       const marker = readJobMarker();
-      const startedAt = marker?.promptId === job.promptId ? marker.startedAt : Date.now();
+      const startKnown = marker?.promptId === job.promptId && !marker.guessed;
+      const startedAt = startKnown ? marker!.startedAt : Date.now();
+      jobsRef.current.clear();
+      laptopAtRef.current = null;
       setNow(Date.now());
       setRun({
         status: job.status,
@@ -551,11 +583,13 @@ export function useJobRunner({
         pipelineId: null,
         progress: null,
         startedAt,
+        startKnown,
         chunkInfo: null,
         recipe: job.recipe,
         cancelling: false,
       });
-      writeJobMarker({ kind, promptId: job.promptId, startedAt });
+      // Bez znanego początku nie udajemy go po następnym odświeżeniu.
+      if (!startKnown) writeJobMarker({ kind, promptId: job.promptId, startedAt, guessed: true });
     },
     [kind, resumeLive]
   );

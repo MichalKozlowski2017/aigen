@@ -3,6 +3,7 @@
  *
  *   npx --yes tsx scripts/smoke-timeline.ts
  */
+import { jobTiming, laptopStart } from "../src/lib/studio/job-timing";
 import { generateBodySchema } from "../src/lib/studio/schemas";
 import { applyInit, applyState, buildPlan, describeWork, JobTracker, timelineView, type Graph } from "../src/lib/studio/timeline";
 import { addSamples, estimate, type Timings } from "../src/lib/studio/timings";
@@ -92,6 +93,28 @@ async function main() {
   const barLive = applyState(applyInit(null, { promptId: "p", video: false, nodes, estimates: estimate(learned, graph, nodes) }), bars.snapshot(3000), 3000);
   const bar = timelineView(barLive, 60_000).active!;
   assert(Math.abs(bar.confirmed - 0.2) < 0.001 && bar.expected! > 0.2 && bar.expected! < 3500 / 15000, `pasek etapu ${bar.confirmed} ${bar.expected}`);
+
+  // Podsumowanie: zmierzone etapy, kolejka i odbiór dają razem dokładnie całość.
+  const finished = new JobTracker("p");
+  finished.handle({ type: "execution_start" }, 5000);
+  let last = applyInit(null, { promptId: "p", video: false, nodes, estimates: {} });
+  const log = (t: number, s: Parameters<typeof state>[0]) => {
+    finished.handle(state(s), t);
+    last = applyState(last, finished.snapshot(t), t);
+  };
+  const ok: [string, number, number] = ["finished", 1, 1];
+  log(5000, { 1: ["running", 0, 1] });
+  const laptopAt = laptopStart(last);
+  const all = Object.fromEntries(nodes.map((n) => [n.id, ok]));
+  log(7000, { 1: ok, 7: ["running", 0, 25] });
+  log(12_000, all);
+  const timing = jobTiming([last], 1, 1000, laptopAt, 13_500)!;
+  const sum = timing.rows.reduce((a, r) => a + (r.ms ?? 0), 0);
+  assert(laptopAt === 5000 && timing.totalMs === 12_500, `podsumowanie: całość ${timing.totalMs}`);
+  assert(timing.rows[0]!.ms === 4000, "podsumowanie: kolejka");
+  assert(timing.rows.some((r) => r.label === "Tworzenie obrazu" && r.ms === 5000), "podsumowanie: etap");
+  assert(sum === timing.totalMs, `podsumowanie: suma ${sum}`);
+  assert(jobTiming([last], 1, null, laptopAt, 13_500)!.totalMs === null, "podsumowanie: bez początku nie ma całości");
 
   // Dołączenie w trakcie: kroki tak, procent nie.
   const late = new JobTracker("p");

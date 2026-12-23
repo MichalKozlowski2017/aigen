@@ -1,7 +1,9 @@
 import { IMAGE_ENGINES } from "@/lib/studio/image-engines";
 import { IMAGE_FORMAT_PRESETS } from "@/lib/studio/image-presets";
 import { PROMPT_STYLES } from "@/lib/studio/prompt-styles";
+import type { JobTiming } from "@/lib/studio/job-timing";
 import type { GalleryItem, Recipe } from "@/lib/studio/types";
+import { readJson, writeJson } from "../ui/client";
 
 export type MediaRef = {
   filename: string;
@@ -120,6 +122,29 @@ export function formatDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
 }
+
+/** Dokładny czas po zakończeniu: „7,2 s”, „1 min 05,3 s”. */
+export function formatExact(ms: number): string {
+  const tenths = Math.round(ms / 100);
+  const min = Math.floor(tenths / 600);
+  const sec = ((tenths % 600) / 10).toFixed(1).replace(".", ",");
+  return min > 0 ? `${min} min ${sec.padStart(4, "0")} s` : `${sec} s`;
+}
+
+/** Czasy ostatnich wyników pamięta przeglądarka, w której powstały. */
+const TIMING_KEY = "aigen.timing";
+const TIMING_MAX = 60;
+const timingId = (ref: MediaRef) => `${ref.subfolder || ""}/${ref.filename}`;
+
+export function saveTiming(refs: MediaRef[], timing: JobTiming): void {
+  const all = Object.entries(readJson<Record<string, JobTiming>>(TIMING_KEY) ?? {});
+  const ids = new Set(refs.map(timingId));
+  const kept = all.filter(([id]) => !ids.has(id)).slice(-(TIMING_MAX - ids.size));
+  writeJson(TIMING_KEY, Object.fromEntries([...kept, ...[...ids].map((id) => [id, timing] as const)]));
+}
+
+export const readTiming = (item: StudioItem): JobTiming | null =>
+  readJson<Record<string, JobTiming>>(TIMING_KEY)?.[timingId(item.ref)] ?? null;
 
 /** Krótka metryczka wyniku: model, wymiary, czas filmu. Seed pokazujemy osobno. */
 export function recipeFacts(recipe: Recipe | null): string[] {

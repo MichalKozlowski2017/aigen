@@ -14,6 +14,8 @@ export type JobMarker = {
   kind: "image" | "video";
   promptId: string;
   startedAt: number;
+  /** Początek nieznany: startedAt to chwila, w której ta przeglądarka dołączyła. */
+  guessed?: boolean;
 };
 
 let cachedRaw: string | null = null;
