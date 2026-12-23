@@ -352,6 +352,7 @@ async function enqueueChunk(
   state.cursorStart = ensured.startImage;
   state.chunkIndex = chunkIndex;
   state.currentPromptId = result.promptId;
+  state.advancingUntil = undefined; // zlecone: worker może przejąć film, gdy panel zniknie
   state.status = "running";
   const engineLabel = engineLabelFromId(state.engine);
   const displayChunk = chunkIndex + 1;
