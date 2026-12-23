@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { DEFAULT_LTX_NEGATIVE, DEFAULT_WAN_NEGATIVE } from "@/lib/studio/defaults";
 import {
   ImageNormalizeError,
   normalizeImageForUpload,
@@ -68,7 +67,6 @@ type VideoForm = {
   engine: VideoEngineId;
   durationSec: number;
   fps: number;
-  negative: string;
   upsample: boolean;
   postRife: boolean;
   postUpscale: boolean;
@@ -97,7 +95,6 @@ function defaultForm(): VideoForm {
     engine: DEFAULT_VIDEO_ENGINE,
     durationSec: LTX_UI_LIMITS.defaultDurationSec,
     fps: LTX_UI_LIMITS.defaultFps,
-    negative: "",
     upsample: true,
     postRife: false,
     postUpscale: false,
@@ -128,7 +125,6 @@ function loadForm(): VideoForm {
     engine,
     durationSec: clampDuration(engine, Number(stored.durationSec ?? base.durationSec)),
     fps: engine === "wan" ? snapWanFps(Number(stored.fps ?? 16)) : LTX_UI_LIMITS.defaultFps,
-    negative: typeof stored.negative === "string" ? stored.negative : "",
     upsample: stored.upsample !== false,
     postRife: engine === "wan" && Boolean(stored.postRife),
     postUpscale: engine === "wan" && Boolean(stored.postUpscale),
@@ -142,17 +138,12 @@ function loadForm(): VideoForm {
 
 function formFromRecipe(recipe: Recipe, base: VideoForm, lockSeed: boolean): VideoForm {
   const engine: VideoEngineId = recipe.engine === "wan" ? "wan" : "ltx";
-  const fallbackNegative = engine === "wan" ? DEFAULT_WAN_NEGATIVE : DEFAULT_LTX_NEGATIVE;
   return {
     ...base,
     prompt: recipe.prompt,
     engine,
     durationSec: clampDuration(engine, recipe.durationSec ?? base.durationSec),
     fps: engine === "wan" ? snapWanFps(recipe.fps ?? 16) : LTX_UI_LIMITS.defaultFps,
-    negative:
-      recipe.negativePrompt && recipe.negativePrompt !== fallbackNegative
-        ? recipe.negativePrompt
-        : "",
     upsample: recipe.upsample ?? base.upsample,
     postRife: engine === "wan" ? base.postRife : false,
     postUpscale: engine === "wan" ? base.postUpscale : false,
@@ -299,7 +290,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
 
   const preview = usePromptPreview({
     prompt: form.prompt,
-    negativePrompt: form.negative.trim() || (form.engine === "wan" ? DEFAULT_WAN_NEGATIVE : ""),
+    negativePrompt: "",
     kind: "video",
     engine: form.engine,
     upsample: form.upsample,
@@ -449,8 +440,6 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
           : null;
       const seed =
         seedOverride ?? (f.seedLocked && f.seed !== "" ? Math.min(Number(f.seed), 2_147_483_647) : -1);
-      const negativePrompt =
-        f.negative.trim() || (f.engine === "wan" ? DEFAULT_WAN_NEGATIVE : DEFAULT_LTX_NEGATIVE);
       const durationSec = f.engine === "ltx" ? clampLtxDuration(f.durationSec) : f.durationSec;
       const fps = f.engine === "wan" ? snapWanFps(f.fps) : LTX_UI_LIMITS.defaultFps;
 
@@ -459,7 +448,6 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         kind: "video",
         engine: f.engine,
         prompt: f.prompt,
-        negativePrompt,
         width: size.width,
         height: size.height,
         seed: seed >= 0 ? seed : undefined,
@@ -474,7 +462,6 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
       const base: Record<string, unknown> = {
         kind: "video",
         prompt: f.prompt,
-        negativePrompt,
         width: size.width,
         height: size.height,
         seed,
@@ -700,7 +687,6 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
   const advancedSummary = [
     form.seedLocked && form.seed ? `seed ${form.seed}` : null,
     form.engine === "ltx" && !form.upsample ? "opis dosłownie" : null,
-    form.negative.trim() ? "własne „bez”" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -835,25 +821,6 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         )}
 
         <div>
-          <label htmlFor={`${uid}-neg`} className="label mb-1.5">
-            Czego ma nie być
-          </label>
-          <textarea
-            id={`${uid}-neg`}
-            value={form.negative}
-            onChange={(e) => patch({ negative: e.target.value })}
-            rows={2}
-            maxLength={4000}
-            placeholder={form.engine === "wan" ? "np. zoom, drgania kamery" : "np. kreskówka, gra wideo"}
-            className="field block resize-y"
-          />
-          <p className="mt-1.5 text-xs text-ink-2">
-            Puste pole: panel sam wyklucza typowe wady (zniekształcone dłonie, drgania kamery,
-            kreskówkowy wygląd).
-          </p>
-        </div>
-
-        <div>
           <p className="label mb-1.5">Losowość (seed)</p>
           <Segmented
             label="Losowość"
@@ -921,6 +888,13 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
     </>
   );
 
+  // Oba modele wideo liczą z CFG 1, więc lista wykluczeń by na nie nie działała.
+  const promptHint = (
+    <p className="mt-1.5 text-xs text-ink-2">
+      Pisz, co ma być: „kamera nieruchoma” zamiast „bez ruchu kamery”.
+    </p>
+  );
+
   const promptField = (
     <PromptField
       value={form.prompt}
@@ -941,7 +915,10 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
         </p>
       ) : null}
       {isDesktop ? (
-        <ModelPromptPreview text={preview.text} busy={preview.busy} willExpand={upsampleActive} />
+        <>
+          {promptHint}
+          <ModelPromptPreview text={preview.text} busy={preview.busy} willExpand={upsampleActive} />
+        </>
       ) : null}
     </PromptField>
   );
@@ -1125,6 +1102,7 @@ export function VideoStudio({ comfyUrl }: { comfyUrl: string | null }) {
           <>
             {durationField}
             {rest}
+            {promptHint}
             <ModelPromptPreview text={preview.text} busy={preview.busy} willExpand={upsampleActive} />
           </>
         }
