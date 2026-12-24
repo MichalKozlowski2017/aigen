@@ -17,6 +17,7 @@ import {
   splitScript,
   unknownCharacters,
 } from "../src/lib/studio/shot-film";
+import { dropCleared, parseGalleryCleared } from "../src/lib/studio/gallery-index";
 import { ltxEstimateMinutes, ltxSceneTimes, planLtxScenes } from "../src/lib/studio/ltx-scenes";
 import {
   LTX_PREVIOUS_CLIP,
@@ -204,6 +205,18 @@ async function main(): Promise<void> {
   assert(!/only sounds/.test(shotPrompt("", "Soft piano music")), "ujęcia: opisana muzyka zostaje");
   const music = JSON.stringify(buildMusicWorkflow({ prompt: "warm \"strings\"", bpm: 70, seconds: 33, seed: 5 }));
   assert(!/\{\{[A-Z_]+\}\}/.test(music) && music.includes('warm \\"strings\\", instrumental'), "muzyka: szablon");
+
+  // Wyczyszczona galeria: stare pozycje nie wracają, nawet dopisane ponownie z nową datą.
+  const shelf = ["old.png", "again.mp4", "new.mp4"].map((filename, i) => ({
+    filename,
+    subfolder: "studio",
+    type: "output",
+    mtimeMs: [50, 200, 200][i],
+  }));
+  const wiped = parseGalleryCleared('{"clearedAt":100,"hidden":["output/studio/again.mp4"]}');
+  assert(dropCleared(shelf, wiped).map((e) => e.filename).join() === "new.mp4", "galeria: tylko nowe");
+  assert(dropCleared(shelf, parseGalleryCleared(null)).length === 3, "galeria: bez czyszczenia wszystko");
+  assert(parseGalleryCleared("{") === null, "galeria: zepsuty plik nie czyści");
 
   console.log(JSON.stringify({ ok: true, workflows: out }, null, 1));
 }
