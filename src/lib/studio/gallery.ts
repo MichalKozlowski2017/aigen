@@ -7,7 +7,7 @@ import {
 } from "./comfy-client";
 import {
   invalidateGalleryIndexCache,
-  loadGalleryIndex,
+  loadGalleryState,
 } from "./gallery-index";
 import { normalizeComfyMediaRef } from "./comfy-media";
 import { outputRoot, resolveOutputFile } from "./paths";
@@ -157,21 +157,23 @@ export async function listGalleryFromComfy(options: {
   const refs: ComfyGalleryRef[] = [];
   const errors: string[] = [];
   let indexCount = 0;
+  let cleared = false;
 
   // 1) Indeks — mały JSON, najstabilniejszy przez tunel.
   if (options.refresh) {
     invalidateGalleryIndexCache();
   }
   try {
-    const indexed = await withComfyRetry(
-      () => loadGalleryIndex({ bypassCache: Boolean(options.refresh) }),
+    const state = await withComfyRetry(
+      () => loadGalleryState({ bypassCache: Boolean(options.refresh) }),
       {
         attempts: 2,
         delayMs: 400,
       }
     );
-    indexCount = indexed.length;
-    for (const o of indexed) {
+    indexCount = state.items.length;
+    cleared = state.cleared !== null;
+    for (const o of state.items) {
       pushGalleryRef(
         refs,
         seen,
@@ -191,7 +193,10 @@ export async function listGalleryFromComfy(options: {
 
   // 2–3) Historia + /internal/files tylko gdy indeks pusty/skąpy.
   // Przy zdrowym indeksie pomijamy flaky endpointy (timeouty tunelu).
-  const needLiveSources = indexCount < Math.min(limit, 8);
+  // Po wyczyszczeniu galerii (albo gdy nie wiemy, czy ją wyczyszczono) też: folder wyników
+  // jest wspólny z innymi projektami i zapełniłby ją tysiącami cudzych plików.
+  const needLiveSources =
+    !cleared && errors.length === 0 && indexCount < Math.min(limit, 8);
 
   if (needLiveSources) {
     await Promise.all([

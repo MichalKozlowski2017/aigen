@@ -6,29 +6,37 @@ import { normalizeComfyMediaRef, type ComfyMediaRef } from "./comfy-media";
 
 /** Trwały indeks galerii w Comfy `input/` — przeżywa wipe `/history` po restarcie. */
 export const GALLERY_INDEX_FILENAME = "aigen-gallery-index.json";
+/**
+ * Wyczyszczona galeria: pliki zostają na dysku, a panel ukrywa wszystko, co powstało do
+ * `clearedAt`, oraz pozycje z `hidden`. Sama data nie wystarczy, bo obserwator na Legionie
+ * po restarcie dopisuje stare filmy z nową datą. Usunięcie pliku przywraca listę.
+ */
+export const GALLERY_CLEARED_FILENAME = "aigen-gallery-cleared.json";
 const GALLERY_INDEX_MAX = 200;
 const INDEX_VERSION = 1;
 /** Krótki cache odczytu indeksu (Vercel + tunel) — unikaj /view na każdy filtr UI. */
 const INDEX_CACHE_TTL_MS = 15_000;
 
-type IndexCache = {
-  at: number;
+type GalleryState = {
   items: GalleryIndexEntry[];
+  cleared: GalleryCleared | null;
 };
+
+type IndexCache = GalleryState & { at: number };
 
 declare global {
   var __aigenGalleryIndexCache: IndexCache | undefined;
 }
 
-function indexCacheGet(): GalleryIndexEntry[] | null {
+function indexCacheGet(): GalleryState | null {
   const c = globalThis.__aigenGalleryIndexCache;
   if (!c) return null;
   if (Date.now() - c.at > INDEX_CACHE_TTL_MS) return null;
-  return c.items;
+  return c;
 }
 
-function indexCacheSet(items: GalleryIndexEntry[]): void {
-  globalThis.__aigenGalleryIndexCache = { at: Date.now(), items };
+function indexCacheSet(state: GalleryState): void {
+  globalThis.__aigenGalleryIndexCache = { at: Date.now(), ...state };
 }
 
 /** Wymuś ponowny odczyt indeksu (przycisk Odśwież / po zapisie). */
@@ -39,6 +47,8 @@ export function invalidateGalleryIndexCache(): void {
 export type GalleryIndexEntry = ComfyMediaRef & {
   mtimeMs?: number;
 };
+
+export type GalleryCleared = { clearedAt: number; hidden: Set<string> };
 
 type GalleryIndexFile = {
   version: number;
@@ -86,30 +96,58 @@ export function parseGalleryIndex(raw: string): GalleryIndexEntry[] {
   }
 }
 
+export function parseGalleryCleared(raw: string | null): GalleryCleared | null {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as { clearedAt?: unknown; hidden?: unknown };
+    if (typeof data?.clearedAt !== "number") return null;
+    const hidden = Array.isArray(data.hidden) ? data.hidden.filter((k) => typeof k === "string") : [];
+    return { clearedAt: data.clearedAt, hidden: new Set(hidden) };
+  } catch {
+    return null;
+  }
+}
+
+export function dropCleared(
+  items: GalleryIndexEntry[],
+  cleared: GalleryCleared | null
+): GalleryIndexEntry[] {
+  if (!cleared) return items;
+  return items.filter((e) => (e.mtimeMs ?? 0) > cleared.clearedAt && !cleared.hidden.has(entryKey(e)));
+}
+
 /**
  * Odczyt indeksu z Comfy input przez `/view` (tunel).
  * Brak pliku (404) → []; błąd sieci/timeout → rzuca (żeby galeria mogła
  * pokazać „indeks: …” zamiast cicho wracać pustą listę).
  */
-export async function loadGalleryIndex(options?: {
+export async function loadGalleryState(options?: {
   bypassCache?: boolean;
-}): Promise<GalleryIndexEntry[]> {
+}): Promise<GalleryState> {
   if (!options?.bypassCache) {
     const cached = indexCacheGet();
     if (cached) return cached;
   }
-  const text = await fetchComfyViewText(GALLERY_INDEX_FILENAME, "", "input", {
-    timeoutMs: 12_000,
-    minBytes: 2,
-    throwOnError: true,
-  });
-  if (!text) {
-    indexCacheSet([]);
-    return [];
-  }
-  const items = parseGalleryIndex(text);
-  indexCacheSet(items);
-  return items;
+  const read = (filename: string) =>
+    fetchComfyViewText(filename, "", "input", {
+      timeoutMs: 12_000,
+      minBytes: 2,
+      throwOnError: true,
+    });
+  const [index, clearedFile] = await Promise.all([
+    read(GALLERY_INDEX_FILENAME),
+    read(GALLERY_CLEARED_FILENAME),
+  ]);
+  const cleared = parseGalleryCleared(clearedFile);
+  const state = { items: index ? dropCleared(parseGalleryIndex(index), cleared) : [], cleared };
+  indexCacheSet(state);
+  return state;
+}
+
+export async function loadGalleryIndex(options?: {
+  bypassCache?: boolean;
+}): Promise<GalleryIndexEntry[]> {
+  return (await loadGalleryState(options)).items;
 }
 
 /**
@@ -135,12 +173,12 @@ export async function recordGalleryOutputs(
 
   try {
     // Zawsze świeży odczyt przed merge — unikaj stale cache przy zapisie
-    const existing = await loadGalleryIndex({ bypassCache: true });
+    const { items: existing, cleared } = await loadGalleryState({ bypassCache: true });
     const byKey = new Map<string, GalleryIndexEntry>();
     for (const e of existing) byKey.set(entryKey(e), e);
     for (const e of incoming) byKey.set(entryKey(e), e);
 
-    const items = Array.from(byKey.values())
+    const items = dropCleared(Array.from(byKey.values()), cleared)
       .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0))
       .slice(0, GALLERY_INDEX_MAX);
 
@@ -156,7 +194,7 @@ export async function recordGalleryOutputs(
       overwrite: true,
       type: "input",
     });
-    indexCacheSet(items);
+    indexCacheSet({ items, cleared });
     return { ok: true, count: items.length };
   } catch (err) {
     invalidateGalleryIndexCache();
