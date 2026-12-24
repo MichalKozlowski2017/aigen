@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IMAGE_DIMENSION_MAX } from "./image-presets";
 import { PROMPT_STYLE_IDS } from "./prompt-styles";
+import { SHOT_LIMITS } from "./shot-film";
 import { VIDEO_ENGINE_IDS } from "./video-engines";
 
 /** Pod tym identyfikatorem przeglądarka nasłuchuje postępu swojego zadania. */
@@ -92,6 +93,57 @@ export const stitchBodySchema = z.object({
   filenamePrefix: z.string().max(120).optional().default("studio/video-wan-stitched"),
 });
 
+const insideFolder = (path: string) => !path.split(/[\\/]/).includes("..");
+const fileRefSchema = z.object({
+  filename: z.string().min(1).max(500).refine(insideFolder),
+  subfolder: z.string().max(500).refine(insideFolder).optional().default(""),
+  type: z.string().max(40).optional().default("output"),
+});
+const shotSec = z.number().int().min(SHOT_LIMITS.minSec).max(SHOT_LIMITS.maxSec);
+const shotOrientation = z.enum(["portrait", "landscape"]);
+
+/** Ujęcia do policzenia; każde × versions staje się osobnym zadaniem LTX-2.5. */
+export const shotsBodySchema = z.object({
+  look: z.string().max(2000).default(""),
+  orientation: shotOrientation,
+  versions: z.number().int().min(1).max(SHOT_LIMITS.maxVersions),
+  shots: z
+    .array(
+      z.object({
+        text: z.string().trim().min(1).max(4000),
+        durationSec: shotSec,
+        startImage: z.string().max(500).optional(),
+        startImageSource: fileRefSchema.optional(),
+      })
+    )
+    .min(1)
+    .max(SHOT_LIMITS.maxShots),
+  clientId: z.string().regex(CLIENT_ID_PATTERN),
+});
+
+/** Sklejenie wybranych wersji. `film` to formularz, który wraca z metadanych pliku. */
+export const filmBodySchema = z.object({
+  clips: z.array(fileRefSchema.extend({ durationSec: shotSec })).min(1).max(SHOT_LIMITS.maxShots),
+  sound: z.boolean(),
+  music: z.object({ prompt: z.string().trim().min(1).max(1000), bpm: z.number().int().min(40).max(200) }).nullable(),
+  orientation: shotOrientation,
+  film: z.object({
+    look: z.string().max(2000),
+    characters: z.string().max(4000),
+    versions: z.number().int(),
+    shots: z
+      .array(
+        z.object({
+          text: z.string().max(4000),
+          durationSec: shotSec,
+          startImage: z.string().max(500).optional(),
+        })
+      )
+      .max(SHOT_LIMITS.maxShots),
+  }),
+  clientId: z.string().regex(CLIENT_ID_PATTERN),
+});
+
 export type GenerateBody = z.infer<typeof generateBodySchema>;
 
 export const loginBodySchema = z.object({
@@ -112,3 +164,6 @@ export const galleryQuerySchema = z.object({
     .optional()
     .transform((v) => v === true || v === "1" || v === "true" || v === "yes"),
 });
+
+export type ShotsBody = z.infer<typeof shotsBodySchema>;
+export type FilmBody = z.infer<typeof filmBodySchema>;

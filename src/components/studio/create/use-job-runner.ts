@@ -27,7 +27,7 @@ export type ErrorDetail = {
   details?: string;
 };
 
-export type ChunkInfo = { index: number; total: number; label: string };
+export type ChunkInfo = { index: number; total: number; label: string; /** Zamiast „Odcinek”. */ noun?: string };
 
 export type Run = {
   status: "submitting" | "queued" | "running";
@@ -40,6 +40,8 @@ export type Run = {
   chunkInfo: ChunkInfo | null;
   recipe: Recipe | null;
   cancelling: boolean;
+  /** Gotowy opis tego, co się dzieje (zadania bez etapów z ComfyUI). */
+  label?: string;
 };
 
 export type Submitted = {
@@ -151,7 +153,7 @@ function readStoredPipeline(): { pipelineId: string; startedAt?: number } | null
 }
 
 /** Zwalnia pamięć laptopa przy przejściu obraz ↔ wideo (modele nie mieszczą się naraz). */
-async function freeOnFamilySwitch(
+export async function freeOnFamilySwitch(
   kind: "image" | "video",
   say: (note: string | null) => void
 ): Promise<void> {
@@ -622,6 +624,14 @@ export function useJobRunner({
 }
 
 export type JobRunner = ReturnType<typeof useJobRunner>;
+/** Tyle potrzebuje pasek z przyciskiem i postępem. */
+export type BarRunner = Pick<
+  JobRunner,
+  "run" | "view" | "elapsedMs" | "error" | "setError" | "warning" | "note"
+> & {
+  /** null: tego etapu nie da się przerwać. */
+  cancel: (() => void) | null;
+};
 
 /** Długi film: procent i czas całości, a nie samego odcinka. */
 function wholeFilm(view: TimelineView, chunk: ChunkInfo | null): TimelineView {
@@ -642,10 +652,11 @@ function wholeFilm(view: TimelineView, chunk: ChunkInfo | null): TimelineView {
 export function phaseLabel(run: Run, view: TimelineView | null): string {
   if (run.cancelling) return "Anuluję…";
   if (run.status === "submitting") return "Wysyłam do laptopa…";
+  if (run.label) return run.label;
   const p = run.progress;
   const chunk =
     run.chunkInfo && run.chunkInfo.total > 1
-      ? `Odcinek ${run.chunkInfo.index} z ${run.chunkInfo.total} · `
+      ? `${run.chunkInfo.noun ?? "Odcinek"} ${run.chunkInfo.index} z ${run.chunkInfo.total} · `
       : "";
   const active = view?.active;
   if (active) {

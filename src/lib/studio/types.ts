@@ -12,6 +12,22 @@ export type ComfyHealth = {
 
 export type GenerateKind = "image" | "video";
 
+export type ShotFilmRecipe = {
+  look: string;
+  characters: string;
+  versions: number;
+  shots: Array<{
+    text: string;
+    durationSec: number;
+    startImage?: string;
+    /** Wersja, która weszła do filmu. */
+    take?: { filename: string; subfolder: string; type: string };
+  }>;
+  music: { prompt: string; bpm: number } | null;
+  /** Czy pod muzyką słychać dźwięki ujęć. */
+  sound: boolean;
+};
+
 /** Ustawienia, z których powstał plik (patrz recipe.ts). */
 export type Recipe = {
   aigenRecipe: 1;
@@ -23,6 +39,8 @@ export type Recipe = {
   negativePrompt?: string;
   /** Opisy scen 2…N długiego filmu LTX-2.5. */
   scenes?: string[];
+  /** Film sklejony z osobnych ujęć (shot-film.ts). */
+  film?: ShotFilmRecipe;
   width?: number;
   height?: number;
   seed?: number;

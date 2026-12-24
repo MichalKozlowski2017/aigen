@@ -54,6 +54,7 @@ import { isLtxScript } from "./ltx-prompt";
 import { LTX_SCENE_OVERLAP, ltxChunkSeconds, planLtxScenes } from "./ltx-scenes";
 import { applyVideoOrientationSize } from "./video-orientation";
 import img2videoLtx25Template from "./workflows/img2video-ltx25.json";
+import musicAce15Template from "./workflows/music-ace15.json";
 import txt2imgFlux2Template from "./workflows/txt2img-flux2.json";
 import txt2imgFlux3Template from "./workflows/txt2img-flux3.json";
 import txt2imgMossTemplate from "./workflows/txt2img-moss.json";
@@ -574,6 +575,16 @@ function continueLtxScene(graph: WorkflowGraph, previousFrames: number, frames: 
   graph["398:377"].inputs.audio_latent = ["prev:mask1", 1];
   graph["prev:mask2"] = keepAudio(["398:367", 1], "partial");
   graph["398:340"].inputs.audio_latent = ["prev:mask2", 1];
+}
+
+/** Muzyka pod film z ujęć: ACE-Step 1.5, bez wokalu. */
+export function buildMusicWorkflow(music: { prompt: string; bpm: number; seconds: number; seed: number }): WorkflowGraph {
+  return fillTemplate(musicAce15Template, {
+    PROMPT: `${music.prompt}, instrumental, no vocals`,
+    BPM: music.bpm,
+    DURATION: music.seconds,
+    SEED: music.seed,
+  });
 }
 
 /** Tekst → wideo: te same wagi i etapy, ale latenty idą do próbkowania bez pierwszej klatki. */

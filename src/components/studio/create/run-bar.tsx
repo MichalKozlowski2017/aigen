@@ -2,7 +2,7 @@
 
 import { IconStop } from "../ui/icons";
 import { formatElapsed } from "./media";
-import { phaseLabel, remainingLabel, type ErrorDetail, type JobRunner } from "./use-job-runner";
+import { phaseLabel, remainingLabel, type ErrorDetail, type BarRunner } from "./use-job-runner";
 
 export function ErrorBox({ error, onClose }: { error: ErrorDetail; onClose?: () => void }) {
   return (
@@ -61,7 +61,7 @@ export function RunBar({
   leading,
   showShortcut = false,
 }: {
-  runner: JobRunner;
+  runner: BarRunner;
   kind: "image" | "video";
   label: string;
   onGenerate: () => void;
@@ -123,15 +123,17 @@ export function RunBar({
                 )}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={runner.cancel}
-              disabled={run.cancelling}
-              className="btn min-h-12 shrink-0"
-            >
-              <IconStop />
-              Anuluj
-            </button>
+            {runner.cancel ? (
+              <button
+                type="button"
+                onClick={runner.cancel}
+                disabled={run.cancelling}
+                className="btn min-h-12 shrink-0"
+              >
+                <IconStop />
+                Anuluj
+              </button>
+            ) : null}
           </>
         ) : (
           <button
