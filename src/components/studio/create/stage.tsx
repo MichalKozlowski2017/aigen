@@ -155,7 +155,7 @@ function StageBar({ stage }: { stage: StageView }) {
 }
 
 /** Wszystkie etapy: co już było i ile trwało, co trwa, co zostało. */
-function StageList({ view }: { view: TimelineView }) {
+export function StageList({ view }: { view: TimelineView }) {
   return (
     <ol
       aria-label="Etapy"

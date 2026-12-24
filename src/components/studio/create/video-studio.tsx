@@ -6,6 +6,7 @@ import {
   normalizeImageForUpload,
 } from "@/lib/studio/normalize-image-client";
 import { isLtxScript } from "@/lib/studio/ltx-prompt";
+import { countCuts } from "@/lib/studio/shot-film";
 import type { GalleryItem, Recipe } from "@/lib/studio/types";
 import {
   DEFAULT_VIDEO_ENGINE,
@@ -40,7 +41,7 @@ import { Disclosure, NumberInput, Segmented } from "../ui/controls";
 import { IconDice, IconSliders } from "../ui/icons";
 import { Filmstrip } from "./filmstrip";
 import { clearHandoff, peekHandoff } from "./handoff";
-import { downloadMedia, itemUrl, mediaUrl, type StudioItem } from "./media";
+import { downloadMedia, itemUrl, type StudioItem } from "./media";
 import { ModelPromptPreview, PromptField } from "./prompt-field";
 import { RunBar } from "./run-bar";
 import { ResultBar, Stage, fitStyle } from "./stage";
@@ -51,6 +52,13 @@ import {
   cropInfo,
   type Dims,
 } from "./start-image";
+import {
+  START_IMAGE_ERROR,
+  startFromName,
+  startPreviewUrl,
+  uploadStartImage,
+  type StartImage,
+} from "./start-file";
 import { StudioFrame } from "./studio-frame";
 import {
   submitErrorFrom,
@@ -78,15 +86,6 @@ type VideoForm = {
   wanChunkMax: WanChunkLengthOption;
   seedLocked: boolean;
   seed: string;
-};
-
-type StartSource = { filename: string; subfolder?: string; type?: string };
-
-type StartImage = {
-  /** Nazwa pliku na laptopie (to ona idzie do generowania). */
-  name: string;
-  source: StartSource | null;
-  dims: Dims | null;
 };
 
 const ENGINE_NOTES: Record<VideoEngineId, string> = {
@@ -167,12 +166,6 @@ function extraScenes(form: VideoForm): string[] {
   return Array.from({ length: count - 1 }, (_, i) => form.scenes[i] ?? "");
 }
 
-function startFromRecipe(recipe: Recipe): StartImage | null {
-  const name = recipe.startImage?.trim();
-  if (!name) return null;
-  return { name, source: { filename: name, subfolder: "", type: "input" }, dims: null };
-}
-
 type Orientation = {
   mode: VideoOrientationMode;
   last: VideoOrientationResolved | null;
@@ -196,17 +189,18 @@ function readOrientation(): Orientation {
   }
 }
 
-function startPreviewUrl(start: StartImage | null): string | null {
-  if (!start?.name) return null;
-  const source = start.source ?? { filename: start.name, subfolder: "", type: "input" };
-  return mediaUrl({
-    filename: source.filename,
-    subfolder: source.subfolder ?? "",
-    type: source.type ?? "input",
-  });
-}
-
-export function VideoStudio() {
+export function VideoStudio({
+  modeSwitch,
+  onSplit,
+  onFilm,
+}: {
+  /** Przełącznik „Jeden film / Z ujęć”. */
+  modeSwitch: React.ReactNode;
+  /** Przenosi scenariusz z cięciami do filmu z osobnych ujęć. */
+  onSplit: (script: { text: string; durationSec: number; orientation: VideoOrientationResolved }) => void;
+  /** Film sklejony z ujęć otwiera się w swoim formularzu. */
+  onFilm: (recipe: Recipe) => void;
+}) {
   const isDesktop = useIsDesktop();
   const uid = useId();
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -230,7 +224,7 @@ export function VideoStudio() {
 
   const [start, setStart] = useState<StartImage | null>(() => {
     if (bootStart) return null;
-    if (bootRecipe) return startFromRecipe(bootRecipe.recipe);
+    if (bootRecipe) return startFromName(bootRecipe.recipe.startImage);
     const stored = readJson<StartImage>(START_KEY);
     return stored && typeof stored.name === "string" && stored.name ? stored : null;
   });
@@ -308,6 +302,7 @@ export function VideoStudio() {
   const sceneLabel = (i: number) =>
     `Scena ${i + 1} z ${sceneTimes.length} (${sceneTimes[i]!.from}–${sceneTimes[i]!.to} s)`;
   const isScript = isLtxScript(form.prompt);
+  const cuts = countCuts(form.prompt);
   const upsampleActive = form.upsample && form.engine === "ltx" && !isScript;
   const previewUrl = localPreview ?? startPreviewUrl(start);
   const crop = cropInfo(start?.dims ?? null, target);
@@ -360,23 +355,7 @@ export function VideoStudio() {
       if (prev) URL.revokeObjectURL(prev);
       return URL.createObjectURL(file);
     });
-    const body = new FormData();
-    body.append("image", file);
-    const res = await fetch("/api/upload", { method: "POST", body });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      error?: string;
-      startImage?: string;
-      name?: string;
-    };
-    if (!data.ok || !data.startImage) {
-      throw new Error(data.error ?? "Nie udało się wgrać obrazu.");
-    }
-    setStart({
-      name: data.startImage,
-      source: { filename: data.name || data.startImage, subfolder: "", type: "input" },
-      dims,
-    });
+    setStart(await uploadStartImage(file, dims));
   }, []);
 
   const pickFile = useCallback(
@@ -402,7 +381,7 @@ export function VideoStudio() {
         setStartError(
           err instanceof ImageNormalizeError || (err instanceof Error && err.message)
             ? (err as Error).message
-            : "To nie wygląda na obraz. Wybierz plik PNG, JPEG, WebP albo zdjęcie z telefonu."
+            : START_IMAGE_ERROR
         );
       } finally {
         setUploadBusy(false);
@@ -597,7 +576,7 @@ export function VideoStudio() {
         const same = bootRecipe.mode === "same";
         generate(
           formFromRecipe(bootRecipe.recipe, loadForm(), false),
-          startFromRecipe(bootRecipe.recipe),
+          startFromName(bootRecipe.recipe.startImage),
           orientationFromRecipe(bootRecipe.recipe) ?? readOrientation(),
           same ? (bootRecipe.recipe.seed ?? -1) : -1
         );
@@ -633,7 +612,7 @@ export function VideoStudio() {
   /** Wpisuje ustawienia filmu do formularza i zwraca to, co wpisał. */
   function applyRecipe(recipe: Recipe, lockSeed: boolean) {
     // Film z samego opisu nie ma obrazu: poprzedni nie może zostać w formularzu.
-    const nextStart = startFromRecipe(recipe);
+    const nextStart = startFromName(recipe.startImage);
     const nextOrientation = orientationFromRecipe(recipe) ?? orientation;
     const nextForm = formFromRecipe(recipe, form, lockSeed);
     setLocalPreview(null);
@@ -645,6 +624,7 @@ export function VideoStudio() {
   }
 
   function runFromRecipe(recipe: Recipe, sameSeed: boolean) {
+    if (recipe.film) return onFilm(recipe);
     const applied = applyRecipe(recipe, false);
     generate(
       applied.nextForm,
@@ -655,6 +635,7 @@ export function VideoStudio() {
   }
 
   function fillFromRecipe(recipe: Recipe) {
+    if (recipe.film) return onFilm(recipe);
     applyRecipe(recipe, true);
     setView("start");
     setPromptError(null);
@@ -986,6 +967,20 @@ export function VideoStudio() {
           {preview.warnings.join(" ")}
         </p>
       ) : null}
+      {cuts > 0 && form.engine === "ltx" ? (
+        <div className="mt-1.5 rounded-lg bg-surface px-3 py-2 text-sm">
+          <p>
+            Liczba ujęć w tym opisie: {cuts + 1}. Policzone osobno lepiej trzymają pozy i twarze.
+          </p>
+          <button
+            type="button"
+            className="btn mt-1.5"
+            onClick={() => onSplit({ text: form.prompt, durationSec: form.durationSec, orientation: resolved })}
+          >
+            Podziel na ujęcia
+          </button>
+        </div>
+      ) : null}
       {isDesktop ? (
         <>
           {promptHint}
@@ -1086,6 +1081,7 @@ export function VideoStudio() {
         void pickFile(e.dataTransfer.files?.[0]);
       }}
     >
+      {isDesktop ? null : <div className="px-3 pt-3">{modeSwitch}</div>}
       <Stage
         kind="video"
         run={showRun}
@@ -1165,6 +1161,7 @@ export function VideoStudio() {
         title="Nowy film"
         panel={
           <>
+            {modeSwitch}
             {startPicker}
             {promptField}
             {sceneBlock}

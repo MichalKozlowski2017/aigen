@@ -4,6 +4,7 @@ Legion queue worker — advances aigen video pipelines without browser/Vercel af
 2026-12: Wan 2.2 MoE (high + low noise, lightx2v 4 kroki) zamiast Wan 2.1.
 Wan 2.2: odcinki po 81 klatek. LTX-2.5 powyżej 30 s: sceny z dźwiękiem, których grafy
 panel zapisuje gotowe w pliku stanu (graphs); tu tylko zlecamy następną i sklejamy.
+Film z osobnych ujęć (film): klipy są już policzone, czekamy na muzykę i sklejamy.
 Jeden odcinek = kopia bez re-enkodowania.
 
 Watches ComfyUI/input/aigen-pipeline-*.json (persist from PR #14).
@@ -94,13 +95,15 @@ def queue_busy() -> bool:
 
 
 def list_pipeline_files() -> list[Path]:
-    files = list(INPUT.glob("aigen-pipeline-*.json")) + list(
-        INPUT.glob("aigen-pipeline-*.txt")
-    )
+    files = [
+        *INPUT.glob("aigen-pipeline-*.json"),
+        *INPUT.glob("aigen-pipeline-*.txt"),
+        *INPUT.glob("aigen-film-*.json"),
+    ]
     # Prefer .json when both exist
     by_id: dict[str, Path] = {}
     for p in sorted(files, key=lambda x: x.stat().st_mtime):
-        m = re.match(r"aigen-pipeline-(.+)\.(json|txt)$", p.name)
+        m = re.match(r"aigen-(?:pipeline|film)-(.+)\.(json|txt)$", p.name)
         if not m:
             continue
         pid, ext = m.group(1), m.group(2)
@@ -275,7 +278,7 @@ def job_status(prompt_id: str) -> tuple[str, list[dict], dict]:
     st = (entry.get("status") or {}).get("status_str") or "unknown"
     refs: list[dict] = []
     for _nid, out in (entry.get("outputs") or {}).items():
-        for key in ("gifs", "images", "videos"):
+        for key in ("gifs", "images", "videos", "audio"):
             for item in out.get(key) or []:
                 if not isinstance(item, dict):
                     continue
@@ -737,7 +740,8 @@ def finish_scenes(state: dict[str, Any], path: Path) -> None:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if r.returncode != 0:
-        raise RuntimeError(f"stitch failed: {r.stderr[-600:]}")
+        # Przyczyna jest w pierwszej linii, dalej są już tylko jej skutki.
+        raise RuntimeError(f"Nie udało się skleić ujęć: {r.stderr.strip()[:300]}")
     shutil.move(str(tmp), str(out))
     ref = {"filename": out.name, "subfolder": "studio", "type": "output"}
     state["outputs"] = [ref]
@@ -762,16 +766,16 @@ def prompt_lost(prompt_id: str) -> bool:
     return time.time() - _lost_since.setdefault(prompt_id, time.time()) > LOST_AFTER_S
 
 
+def fail_film(state: dict[str, Any], path: Path, reason: str) -> bool:
+    state["status"] = "failed"
+    state["error"] = reason[:500]
+    save_state(state, path)
+    log(f"FAIL id={state['id'][:8]} {reason[:300]}")
+    return True
+
+
 def advance_scenes(state: dict[str, Any], path: Path) -> bool:
     """Film LTX ze scen. Od pierwszego zlecenia ten plik zapisuje tylko worker."""
-
-    def fail(reason: str) -> bool:
-        state["status"] = "failed"
-        state["error"] = reason[:500]
-        save_state(state, path)
-        log(f"FAIL id={state['id'][:8]} {reason[:300]}")
-        return True
-
     if (state.get("advancingUntil") or 0) > int(time.time() * 1000):
         return False
     clips = state.setdefault("clips", [])
@@ -780,15 +784,15 @@ def advance_scenes(state: dict[str, Any], path: Path) -> bool:
         if pid:
             status, refs, _entry = job_status(pid)
             if status == "error":
-                return fail(f"Scena {state['chunkIndex'] + 1} nie policzyła się")
+                return fail_film(state, path, f"Scena {state['chunkIndex'] + 1} nie policzyła się")
             if status != "success":
                 if prompt_lost(pid):
-                    return fail("Zadanie zniknęło z kolejki ComfyUI")
+                    return fail_film(state, path, "Zadanie zniknęło z kolejki ComfyUI")
                 return False
             # LoadVideo dopisuje do wyników plik wejściowy, dlatego tylko type=output.
             video = pick_video([r for r in refs if r["type"] == "output"])
             if not video:
-                return fail(f"Scena {state['chunkIndex'] + 1} bez pliku mp4")
+                return fail_film(state, path, f"Scena {state['chunkIndex'] + 1} bez pliku mp4")
             clips.append({k: video[k] for k in ("filename", "subfolder", "type")})
             state["currentPromptId"] = None
             save_state(state, path)
@@ -800,7 +804,123 @@ def advance_scenes(state: dict[str, Any], path: Path) -> bool:
         return True
     except Exception as e:
         log(f"ERROR scenes id={state['id'][:8]}\n{traceback.format_exc()}")
-        return fail(str(e))
+        return fail_film(state, path, str(e))
+
+
+CUT_FADE_S = 0.06
+# Średnia głośność (dB). LTX oddaje klipy od -52 do -12 dB, więc wyrównujemy je przed sklejeniem.
+SHOT_LEVEL_DB = -23.0
+MUSIC_LEVEL_DB = -22.0
+MUSIC_ALONE_DB = -17.0
+
+
+def level_gain(file: Path, target_db: float, seconds: int) -> float:
+    """O ile dB zmienić głośność: ciszy nie rozdmuchujemy, a szczyty zostają poniżej zera."""
+    r = subprocess.run(
+        [str(FFMPEG), "-t", str(seconds), "-i", str(file), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    found = dict(re.findall(r"(mean|max)_volume: (-?[\d.]+) dB", r.stderr or ""))
+    if len(found) < 2:
+        return 0.0
+    return max(-30.0, min(target_db - float(found["mean"]), 12.0, -1.0 - float(found["max"])))
+
+
+def film_stitch_cmd(
+    clips: list[Path], seconds: list[int], gains: list[float] | None, music: Path | None, music_gain: float,
+    out: Path, recipe: dict[str, Any] | None, fps: int = 24,
+) -> list[str]:
+    """Ostre cięcia, każde ujęcie co do klatki. Muzyka ścisza się pod głosami i odgłosami."""
+    n, total = len(clips), sum(seconds)
+    stereo = "aresample=48000,aformat=channel_layouts=stereo"
+    f = [f"[{i}:v]trim=end_frame={s * fps},setpts=PTS-STARTPTS[v{i}]" for i, s in enumerate(seconds)]
+    f.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]")
+    if gains:
+        for i, s in enumerate(seconds):
+            f.append(
+                f"[{i}:a]{stereo},volume={gains[i]:.1f}dB,apad,atrim=0:{s},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:d={CUT_FADE_S},afade=t=out:st={s - CUT_FADE_S}:d={CUT_FADE_S}[a{i}]"
+            )
+        f.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[shots]")
+    if music:
+        f.append(
+            f"[{n}:a]{stereo},volume={music_gain:.1f}dB,apad,atrim=0:{total},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:d=0.4,afade=t=out:st={max(0, total - 2)}:d=2[music]"
+        )
+    if gains and music:
+        f.append("[shots]asplit[s1][s2]")
+        f.append("[music][s2]sidechaincompress=threshold=0.05:ratio=4:attack=40:release=500[under]")
+        f.append("[s1][under]amix=inputs=2:normalize=0,alimiter=limit=0.89:level=disabled[a]")
+    cmd = [str(FFMPEG), "-y", "-v", "error"]
+    for c in [*clips, *([music] if music else [])]:
+        cmd += ["-i", str(c)]
+    cmd += ["-filter_complex", ";".join(f), "-map", "[v]"]
+    if gains or music:
+        cmd += ["-map", "[a]" if gains and music else "[shots]" if gains else "[music]", "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-map_metadata", "-1"]
+    if recipe:
+        cmd += ["-metadata", "aigen=" + json.dumps(recipe, ensure_ascii=False), "-movflags", "use_metadata_tags"]
+    return cmd + ["-r", str(fps), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(out)]
+
+
+def finish_film(state: dict[str, Any], path: Path, music_ref: dict[str, Any] | None) -> None:
+    film = state["film"]
+    clips = [resolve_clip_path(ref) for ref in film["clips"]]
+    if not all(clips):
+        raise RuntimeError("Brakuje pliku jednego z ujęć")
+    state["status"] = "stitching"
+    state["currentPromptId"] = None
+    # Po restarcie w trakcie sklejania muzyka ma się znaleźć.
+    film["music"] = music_ref
+    save_state(state, path)
+    music = resolve_clip_path(music_ref) if music_ref else None
+    out = OUTPUT / "studio" / f"video-ltx-film_{state['id'][:8]}.mp4"
+    tmp = STATE_DIR / out.name
+    seconds = [int(c["durationSec"]) for c in film["clips"]]
+    music_db = MUSIC_LEVEL_DB if film.get("sound") else MUSIC_ALONE_DB
+    cmd = film_stitch_cmd(
+        clips, seconds,
+        [level_gain(c, SHOT_LEVEL_DB, s) for c, s in zip(clips, seconds)] if film.get("sound") else None,
+        music, level_gain(music, music_db, sum(seconds)) if music else 0.0,
+        tmp, state.get("recipe"),
+    )
+    r = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if r.returncode != 0:
+        # Przyczyna jest w pierwszej linii, dalej są już tylko jej skutki.
+        raise RuntimeError(f"Nie udało się skleić ujęć: {r.stderr.strip()[:300]}")
+    shutil.move(str(tmp), str(out))
+    ref = {"filename": out.name, "subfolder": "studio", "type": "output"}
+    state["outputs"] = [ref]
+    state["status"] = "completed"
+    save_state(state, path)
+    record_gallery_outputs([ref])
+    log(f"DONE id={state['id'][:8]} shots={len(clips)} music={bool(music)} file={out.name}")
+
+
+def advance_film(state: dict[str, Any], path: Path) -> bool:
+    if (state.get("advancingUntil") or 0) > int(time.time() * 1000):
+        return False
+    music = state["film"].get("music")
+    try:
+        pid = state.get("currentPromptId")
+        if pid:
+            status, refs, _entry = job_status(pid)
+            if status == "error":
+                return fail_film(state, path, "Muzyka się nie policzyła")
+            if status != "success":
+                return prompt_lost(pid) and fail_film(state, path, "Muzyka zniknęła z kolejki ComfyUI")
+            music = next((r for r in refs if re.search(r"\.(flac|wav|mp3|opus)$", r["filename"], re.I)), None)
+            if not music:
+                return fail_film(state, path, "Muzyka bez pliku dźwiękowego")
+        finish_film(state, path, music)
+        return True
+    except Exception as e:
+        log(f"ERROR film id={state['id'][:8]}\n{traceback.format_exc()}")
+        return fail_film(state, path, str(e))
 
 
 PANEL_GRACE_S = 30.0
@@ -813,6 +933,8 @@ def advance_one(state: dict[str, Any], path: Path) -> bool:
         return False
     if state.get("graphs"):
         return advance_scenes(state, path)
+    if state.get("film"):
+        return advance_film(state, path)
 
     now = int(time.time() * 1000)
     lease = state.get("advancingUntil") or 0

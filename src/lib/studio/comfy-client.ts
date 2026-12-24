@@ -715,7 +715,7 @@ export async function fetchComfyViewBlob(
   }
 }
 
-/** Fragment pliku (nagłówek Range) jako tekst latin1, do czytania metadanych. */
+/** Fragment pliku (nagłówek Range) jako tekst, do czytania metadanych. Worker zapisuje je w UTF-8. */
 export async function fetchComfyViewBytes(
   ref: { filename: string; subfolder: string; type: string },
   range: string
@@ -734,7 +734,7 @@ export async function fetchComfyViewBytes(
     await res.body?.cancel();
     return null;
   }
-  return Buffer.from(await res.arrayBuffer()).toString("latin1");
+  return Buffer.from(await res.arrayBuffer()).toString("utf8");
 }
 
 /**

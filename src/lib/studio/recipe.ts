@@ -73,7 +73,8 @@ export function parseRecipe(raw: unknown): Recipe | null {
   const scenes = Array.isArray(r.scenes)
     ? r.scenes.filter((s) => typeof s === "string")
     : undefined;
-  return { ...(r as Recipe), styles, scenes };
+  const film = Array.isArray(r.film?.shots) && r.film.shots.length > 0 ? r.film : undefined;
+  return { ...(r as Recipe), styles, scenes, film };
 }
 
 /** Wycina pełny obiekt JSON zaczynający się w `start` (nawiasy w napisach nie liczą się). */

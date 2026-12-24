@@ -9,10 +9,19 @@ import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
 import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
 import { buildRecipe, recipeFromBytes } from "../src/lib/studio/recipe";
 import { splitPromptStyles, togglePromptStyle } from "../src/lib/studio/prompt-styles";
+import {
+  countCuts,
+  fillCharacters,
+  parseCharacters,
+  shotPrompt,
+  splitScript,
+  unknownCharacters,
+} from "../src/lib/studio/shot-film";
 import { ltxEstimateMinutes, ltxSceneTimes, planLtxScenes } from "../src/lib/studio/ltx-scenes";
 import {
   LTX_PREVIOUS_CLIP,
   buildLtxSceneWorkflows,
+  buildMusicWorkflow,
   buildWorkflow,
   planVideo,
 } from "../src/lib/studio/workflow-builder";
@@ -176,6 +185,25 @@ async function main(): Promise<void> {
   assert(eta === "0.5,1.5,2.5,4.5,8", `ltx: szacowany czas ${eta}`);
   const wan12 = planVideo({ videoEngine: "wan", durationSec: 12 });
   assert(wan12.chunkPlan?.chunked === true, "wan: 12 s → odcinki");
+
+  // Film z ujęć: podział scenariusza, postacie, dźwięk i muzyka.
+  const story =
+    "A cinematic snowy forest at night. A wide shot shows a car. A hard cut transitions to three wolves. Cut to: a man says \"Go!\" He cuts to the left.";
+  assert(countCuts(story) === 2, "ujęcia: liczba cięć");
+  const parts = splitScript(story, 18);
+  assert(parts?.look === "A cinematic snowy forest at night." && parts.shots.length === 3, "ujęcia: podział");
+  assert(parts.shots[1]!.text === "Three wolves.", "ujęcia: opis bez słów o cięciu");
+  assert(splitScript("One shot. Nothing more.", 6) === null, "ujęcia: bez cięć nie ma podziału");
+  const people = parseCharacters("@Żona: a woman in red.\nman = a tall man");
+  assert(
+    fillCharacters("@żona meets @man. Then @żona waves.", people) === "A woman in red meets a tall man. Then żona waves.",
+    "ujęcia: pełny opis postaci tylko raz"
+  );
+  assert(unknownCharacters("@man and @dog", people).join() === "dog", "ujęcia: nieopisana postać");
+  assert(/voices and the natural sounds/.test(shotPrompt("A film.", 'He says "Hi."')), "ujęcia: głosy zostają");
+  assert(!/only sounds/.test(shotPrompt("", "Soft piano music")), "ujęcia: opisana muzyka zostaje");
+  const music = JSON.stringify(buildMusicWorkflow({ prompt: "warm \"strings\"", bpm: 70, seconds: 33, seed: 5 }));
+  assert(!/\{\{[A-Z_]+\}\}/.test(music) && music.includes('warm \\"strings\\", instrumental'), "muzyka: szablon");
 
   console.log(JSON.stringify({ ok: true, workflows: out }, null, 1));
 }

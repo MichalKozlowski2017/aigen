@@ -59,6 +59,8 @@ export type VideoPipelineState = {
   graphs?: Record<string, unknown>[];
   /** Trafia do metadanych sklejonego pliku. */
   recipe?: Recipe;
+  /** Film z osobnych ujęć: gotowe klipy do sklejenia. Muzyka to zadanie currentPromptId. */
+  film?: { clips: Array<MediaRef & { durationSec: number }>; sound: boolean };
   /** Parametry do buildWorkflow (po boost promptu). */
   body: GenerateBody;
   plan: ChunkPlan;
@@ -136,8 +138,11 @@ function tmpPath(id: string): string {
 
 function comfyStateFilenames(id: string): string[] {
   // .json preferowane; .txt gdy Comfy/proxy odrzuca rozszerzenie json
-  return [`aigen-pipeline-${id}.json`, `aigen-pipeline-${id}.txt`];
+  return [`aigen-pipeline-${id}.json`, `aigen-pipeline-${id}.txt`, shotFilmFilename(id)];
 }
+
+/** Osobna nazwa, żeby worker sprzed filmów z ujęć nie wziął takiego planu za odcinki Wan. */
+export const shotFilmFilename = (id: string): string => `aigen-film-${id}.json`;
 
 function parsePipelineState(
   raw: string,
@@ -202,7 +207,7 @@ const saved = new Map<string, string>();
 const checkpointOf = (s: VideoPipelineState): string =>
   [s.status, s.chunkIndex, s.currentPromptId, s.clips.length, s.advancingUntil ?? 0].join("|");
 
-async function persist(state: VideoPipelineState): Promise<void> {
+export async function persist(state: VideoPipelineState): Promise<void> {
   const mark = checkpointOf(state);
   const checkpoint = saved.get(state.id) !== mark;
   state.updatedAt = Date.now();
@@ -418,7 +423,7 @@ async function readSceneFilm(cached: VideoPipelineState): Promise<VideoPipelineS
   if (state.status === "failed") {
     const detail = job?.status === "failed" ? job.progress : null;
     state.error =
-      detail?.errorMessage ?? state.error ?? "Scena się nie policzyła (szczegóły w logu workera)";
+      detail?.errorMessage ?? state.error ?? "Film się nie policzył (szczegóły w logu workera)";
     state.progress = emptyProgress({
       percent: 100,
       stage: "fail",
