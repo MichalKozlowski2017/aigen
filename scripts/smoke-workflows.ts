@@ -4,6 +4,7 @@
  *
  *   npx --yes tsx scripts/smoke-workflows.ts
  */
+import { PROMPT_MAX } from "../src/lib/studio/defaults";
 import { generateBodySchema } from "../src/lib/studio/schemas";
 import { IMAGE_FORMAT_PRESETS } from "../src/lib/studio/image-presets";
 import { preparePromptForModel } from "../src/lib/studio/prompt-boost";
@@ -55,6 +56,14 @@ async function main(): Promise<void> {
     assert(!LEGACY.test(json), `${template}: legacy model in graph`);
     out.push({ template, engine, nodes: Object.keys(workflow).length });
   }
+
+  // Długi opis dochodzi do modelu w całości, a ponad limit jest odrzucany.
+  const long = `${"a horse runs through the meadow. ".repeat(600)}THE END`;
+  for (const raw of cases) {
+    const { workflow } = await buildWorkflow(generateBodySchema.parse({ ...raw, prompt: long }));
+    assert(JSON.stringify(workflow).includes(long), `${raw.kind}: long prompt cut`);
+  }
+  assert(!generateBodySchema.safeParse({ ...cases[0], prompt: "a".repeat(PROMPT_MAX + 1) }).success, "prompt limit");
 
   // LTX: rozwinięty opis bez powtórki, długi scenariusz dosłownie.
   const expanded = (await buildWorkflow(generateBodySchema.parse(cases[5]))).workflow;

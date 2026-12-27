@@ -1,3 +1,6 @@
+/** Najdłuższy opis obrazu, filmu albo ujęcia. Modele czytają całość, to limit samego panelu. */
+export const PROMPT_MAX = 20_000;
+
 /**
  * Dopisek do negatywu MOSS-Image. Szablon i tak zaczyna od
  * „worst quality, bad anatomy, watermark, jpeg artifact”.
