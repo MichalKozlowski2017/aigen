@@ -60,7 +60,12 @@ export type VideoPipelineState = {
   /** Trafia do metadanych sklejonego pliku. */
   recipe?: Recipe;
   /** Film z osobnych ujęć: gotowe klipy do sklejenia. Muzyka to zadanie currentPromptId. */
-  film?: { clips: Array<MediaRef & { durationSec: number }>; sound: boolean };
+  film?: {
+    clips: Array<MediaRef & { durationSec: number }>;
+    sound: boolean;
+    /** Długi film: kilka utworów, każdy od sekundy `at`. currentPromptId to ostatni z nich. */
+    musicParts?: Array<{ promptId: string; at: number; seconds: number }>;
+  };
   /** Parametry do buildWorkflow (po boost promptu). */
   body: GenerateBody;
   plan: ChunkPlan;

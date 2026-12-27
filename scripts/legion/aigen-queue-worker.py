@@ -53,7 +53,7 @@ WAN22_SPLIT = 2
 POLL_S = 4.0
 LEASE_MS = 120_000
 GALLERY_INDEX = INPUT / "aigen-gallery-index.json"
-GALLERY_INDEX_MAX = 200
+GALLERY_INDEX_MAX = 1000
 GALLERY_INDEX_VERSION = 1
 # Panel czyta ten plik przez ComfyUI (/userdata/aigen-machine.json).
 METRICS = ROOT / "user" / "default" / "aigen-machine.json"
@@ -827,44 +827,104 @@ def level_gain(file: Path, target_db: float, seconds: int) -> float:
     return max(-30.0, min(target_db - float(found["mean"]), 12.0, -1.0 - float(found["max"])))
 
 
-def film_stitch_cmd(
-    clips: list[Path], seconds: list[int], gains: list[float] | None, music: Path | None, music_gain: float,
-    out: Path, recipe: dict[str, Any] | None, fps: int = 24,
-) -> list[str]:
-    """Ostre cięcia, każde ujęcie co do klatki. Muzyka ścisza się pod głosami i odgłosami."""
-    n, total = len(clips), sum(seconds)
-    stereo = "aresample=48000,aformat=channel_layouts=stereo"
+# Windows przyjmuje polecenia do 32 767 znaków, a 100 klipów naraz to dwa razy tyle.
+FILM_GROUP = 10
+MUSIC_CROSSFADE_S = 3
+
+
+def run_ffmpeg(args: list[str]) -> None:
+    r = subprocess.run(
+        [str(FFMPEG), "-y", "-v", "error", *args],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if r.returncode != 0:
+        # Przyczyna jest w pierwszej linii, dalej są już tylko jej skutki.
+        raise RuntimeError(f"Nie udało się skleić ujęć: {r.stderr.strip()[:300]}")
+
+
+def film_group_args(clips: list[Path], seconds: list[int], gains: list[float] | None, out: Path, fps: int) -> list[str]:
+    """Kilka ujęć w jeden plik: ostre cięcia, każde ujęcie co do klatki, dźwięk bez kompresji."""
+    n = len(clips)
     f = [f"[{i}:v]trim=end_frame={s * fps},setpts=PTS-STARTPTS[v{i}]" for i, s in enumerate(seconds)]
     f.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]")
     if gains:
         for i, s in enumerate(seconds):
             f.append(
-                f"[{i}:a]{stereo},volume={gains[i]:.1f}dB,apad,atrim=0:{s},asetpts=PTS-STARTPTS,"
-                f"afade=t=in:d={CUT_FADE_S},afade=t=out:st={s - CUT_FADE_S}:d={CUT_FADE_S}[a{i}]"
+                f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,volume={gains[i]:.1f}dB,apad,atrim=0:{s},"
+                f"asetpts=PTS-STARTPTS,afade=t=in:d={CUT_FADE_S},afade=t=out:st={s - CUT_FADE_S}:d={CUT_FADE_S}[a{i}]"
             )
-        f.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[shots]")
-    if music:
+        f.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[a]")
+    args = [x for c in clips for x in ("-i", str(c))] + ["-filter_complex", ";".join(f), "-map", "[v]"]
+    if gains:
+        args += ["-map", "[a]", "-c:a", "pcm_s16le"]
+    return args + ["-map_metadata", "-1", "-r", str(fps), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(out)]
+
+
+def film_mix_args(
+    parts: Path, sound: bool, tracks: list[tuple[Path, float, int, int]], recipe: Path | None, out: Path,
+) -> list[str]:
+    """
+    Łączy gotowe części bez ponownej kompresji obrazu i podkłada muzykę, która ścisza się pod
+    głosami. Utwór to (plik, zmiana głośności, od której sekundy, ile sekund); sąsiednie się przenikają.
+    """
+    f = []
+    for i, (_file, gain, at, length) in enumerate(tracks):
+        first, last = i == 0, i == len(tracks) - 1
+        fade_in = "d=0.4" if first else f"d={MUSIC_CROSSFADE_S}:curve=qsin"
+        fade_out = 2 if last else MUSIC_CROSSFADE_S
         f.append(
-            f"[{n}:a]{stereo},volume={music_gain:.1f}dB,apad,atrim=0:{total},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:d=0.4,afade=t=out:st={max(0, total - 2)}:d=2[music]"
+            f"[{i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,volume={gain:.1f}dB,apad,atrim=0:{length},"
+            f"asetpts=PTS-STARTPTS,afade=t=in:{fade_in},afade=t=out:st={max(0, length - fade_out)}:d={fade_out}"
+            f"{'' if last else ':curve=qsin'},adelay={at * 1000}:all=1[m{i}]"
         )
-    if gains and music:
-        f.append("[shots]asplit[s1][s2]")
+    if tracks:
+        names = "".join(f"[m{i}]" for i in range(len(tracks)))
+        f.append(f"{names}amix=inputs={len(tracks)}:normalize=0[music]" if len(tracks) > 1 else "[m0]anull[music]")
+    if sound and tracks:
+        f.append("[0:a]asplit[s1][s2]")
         f.append("[music][s2]sidechaincompress=threshold=0.05:ratio=4:attack=40:release=500[under]")
         f.append("[s1][under]amix=inputs=2:normalize=0,alimiter=limit=0.89:level=disabled[a]")
-    cmd = [str(FFMPEG), "-y", "-v", "error"]
-    for c in [*clips, *([music] if music else [])]:
-        cmd += ["-i", str(c)]
-    cmd += ["-filter_complex", ";".join(f), "-map", "[v]"]
-    if gains or music:
-        cmd += ["-map", "[a]" if gains and music else "[shots]" if gains else "[music]", "-c:a", "aac", "-b:a", "192k"]
-    cmd += ["-map_metadata", "-1"]
+    args = ["-f", "concat", "-safe", "0", "-i", str(parts)]
+    for file, *_ in tracks:
+        args += ["-i", str(file)]
     if recipe:
-        cmd += ["-metadata", "aigen=" + json.dumps(recipe, ensure_ascii=False), "-movflags", "use_metadata_tags"]
-    return cmd + ["-r", str(fps), "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(out)]
+        args += ["-f", "ffmetadata", "-i", str(recipe)]
+    if f:
+        args += ["-filter_complex", ";".join(f)]
+    args += ["-map", "0:v"]
+    if sound or tracks:
+        args += ["-map", "[a]" if sound and tracks else "0:a" if sound else "[music]", "-c:a", "aac", "-b:a", "192k"]
+    args += ["-map_metadata", str(len(tracks) + 1) if recipe else "-1", "-movflags", "use_metadata_tags"]
+    return args + ["-c:v", "copy", str(out)]
 
 
-def finish_film(state: dict[str, Any], path: Path, music_ref: dict[str, Any] | None) -> None:
+def stitch_film(
+    clips: list[Path], seconds: list[int], sound: bool, tracks: list[tuple[Path, int, int]],
+    out: Path, recipe: dict[str, Any] | None, work: Path, fps: int = 24,
+) -> None:
+    """Skleja film partiami w katalogu `work`. Utwory: (plik, od której sekundy, ile sekund)."""
+    parts = []
+    for start in range(0, len(clips), FILM_GROUP):
+        group, secs = clips[start:start + FILM_GROUP], seconds[start:start + FILM_GROUP]
+        gains = [level_gain(c, SHOT_LEVEL_DB, s) for c, s in zip(group, secs)] if sound else None
+        parts.append(work / f"part{len(parts):03d}.mov")
+        run_ffmpeg(film_group_args(group, secs, gains, parts[-1], fps))
+    listing = work / "parts.txt"
+    # Same nazwy: ffmpeg szuka ich obok listy, więc ścieżka nie wymaga ucieczki znaków.
+    listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    meta = None
+    if recipe:
+        # Przepis długiego filmu nie zmieściłby się w poleceniu.
+        meta = work / "recipe.txt"
+        value = re.sub(r"([=;#\\\n])", r"\\\1", json.dumps(recipe, ensure_ascii=False))
+        meta.write_bytes(f";FFMETADATA1\naigen={value}\n".encode("utf-8"))
+    music_db = MUSIC_LEVEL_DB if sound else MUSIC_ALONE_DB
+    mixed = [(file, level_gain(file, music_db, length), at, length) for file, at, length in tracks]
+    run_ffmpeg(film_mix_args(listing, sound, mixed, meta, out))
+
+
+def finish_film(state: dict[str, Any], path: Path, music_refs: list[dict[str, Any]]) -> None:
     film = state["film"]
     clips = [resolve_clip_path(ref) for ref in film["clips"]]
     if not all(clips):
@@ -872,50 +932,60 @@ def finish_film(state: dict[str, Any], path: Path, music_ref: dict[str, Any] | N
     state["status"] = "stitching"
     state["currentPromptId"] = None
     # Po restarcie w trakcie sklejania muzyka ma się znaleźć.
-    film["music"] = music_ref
+    film["music"] = music_refs
     save_state(state, path)
-    music = resolve_clip_path(music_ref) if music_ref else None
-    out = OUTPUT / "studio" / f"video-ltx-film_{state['id'][:8]}.mp4"
-    tmp = STATE_DIR / out.name
     seconds = [int(c["durationSec"]) for c in film["clips"]]
-    music_db = MUSIC_LEVEL_DB if film.get("sound") else MUSIC_ALONE_DB
-    cmd = film_stitch_cmd(
-        clips, seconds,
-        [level_gain(c, SHOT_LEVEL_DB, s) for c, s in zip(clips, seconds)] if film.get("sound") else None,
-        music, level_gain(music, music_db, sum(seconds)) if music else 0.0,
-        tmp, state.get("recipe"),
-    )
-    r = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    if r.returncode != 0:
-        # Przyczyna jest w pierwszej linii, dalej są już tylko jej skutki.
-        raise RuntimeError(f"Nie udało się skleić ujęć: {r.stderr.strip()[:300]}")
-    shutil.move(str(tmp), str(out))
+    music = [resolve_clip_path(ref) for ref in music_refs]
+    if not all(music):
+        raise RuntimeError("Brakuje pliku z muzyką")
+    spans = [(int(p["at"]), int(p["seconds"])) for p in film.get("musicParts") or [{"at": 0, "seconds": sum(seconds)}]]
+    out = OUTPUT / "studio" / f"video-ltx-film_{state['id'][:8]}.mp4"
+    work = STATE_DIR / f"film-{state['id'][:8]}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        started = time.time()
+        stitch_film(
+            clips, seconds, bool(film.get("sound")), [(m, *span) for m, span in zip(music, spans)],
+            work / out.name, state.get("recipe"), work,
+        )
+        shutil.move(str(work / out.name), str(out))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     ref = {"filename": out.name, "subfolder": "studio", "type": "output"}
     state["outputs"] = [ref]
     state["status"] = "completed"
     save_state(state, path)
     record_gallery_outputs([ref])
-    log(f"DONE id={state['id'][:8]} shots={len(clips)} music={bool(music)} file={out.name}")
+    log(
+        f"DONE id={state['id'][:8]} shots={len(clips)} music={len(music)} "
+        f"stitch={time.time() - started:.0f}s file={out.name}"
+    )
 
 
 def advance_film(state: dict[str, Any], path: Path) -> bool:
     if (state.get("advancingUntil") or 0) > int(time.time() * 1000):
         return False
-    music = state["film"].get("music")
+    film = state["film"]
     try:
+        music = film.get("music") or []
+        if isinstance(music, dict):  # stan zapisany przez workera sprzed długich filmów
+            music = [music]
         pid = state.get("currentPromptId")
         if pid:
-            status, refs, _entry = job_status(pid)
-            if status == "error":
-                return fail_film(state, path, "Muzyka się nie policzyła")
-            if status != "success":
-                return prompt_lost(pid) and fail_film(state, path, "Muzyka zniknęła z kolejki ComfyUI")
-            music = next((r for r in refs if re.search(r"\.(flac|wav|mp3|opus)$", r["filename"], re.I)), None)
-            if not music:
-                return fail_film(state, path, "Muzyka bez pliku dźwiękowego")
+            music = []
+            for part in film.get("musicParts") or [{"promptId": pid}]:
+                status, refs, _entry = job_status(part["promptId"])
+                if status == "error":
+                    return fail_film(state, path, "Muzyka się nie policzyła")
+                if status != "success":
+                    return prompt_lost(part["promptId"]) and fail_film(
+                        state, path, "Muzyka zniknęła z kolejki ComfyUI"
+                    )
+                ref = next((r for r in refs if re.search(r"\.(flac|wav|mp3|opus)$", r["filename"], re.I)), None)
+                if not ref:
+                    return fail_film(state, path, "Muzyka bez pliku dźwiękowego")
+                music.append(ref)
         finish_film(state, path, music)
         return True
     except Exception as e:
@@ -1126,7 +1196,8 @@ def read_cpu() -> dict[str, float | None]:
 
 def write_metrics() -> None:
     """Brak odczytu zapisujemy jako null: panel ma pokazać brak, a nie starą wartość."""
-    data: dict[str, Any] = {"cpu": None, "gpu": None}
+    # "film": 2 mówi panelowi, że ten worker sklei długi film z kilkoma utworami.
+    data: dict[str, Any] = {"cpu": None, "gpu": None, "film": 2}
     for key, read in (("cpu", read_cpu), ("gpu", read_gpu)):
         try:
             data[key] = read()

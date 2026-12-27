@@ -36,6 +36,8 @@ Przesuwa długie filmy **Wan 2.2** (odcinki po 81 klatek) bez przeglądarki: po 
 
 - Film z jednego odcinka jest kopiowany bez ponownego kodowania.
 - **LTX-2.5** generuje całe wideo jednym zadaniem (z dźwiękiem) i nie przechodzi przez workera.
+- **Film z ujęć**: worker czeka na utwory i skleja wybrane klipy po 10 naraz (jedno polecenie ze 100 plikami jest za długie dla Windows), potem łączy części bez ponownego kodowania. Powyżej 3 minut muzyka składa się z kilku utworów, które przechodzą w siebie przez 3 s.
+- Worker zapisuje w metrykach `film: 2`. Bez tego panel nie przyjmie długiego filmu, więc przy zmianach najpierw podmień workera, potem wdróż panel.
 - Test: `python scripts\aigen-queue-worker.py --smoke` (2 odcinki po 17 klatek).
 
 ## Galeria po restarcie

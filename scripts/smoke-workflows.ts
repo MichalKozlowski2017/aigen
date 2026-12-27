@@ -13,10 +13,12 @@ import {
   countCuts,
   fillCharacters,
   parseCharacters,
+  planMusic,
   shotPrompt,
   splitScript,
   unknownCharacters,
 } from "../src/lib/studio/shot-film";
+import { parseScenario } from "../src/lib/studio/scenario";
 import { dropCleared, parseGalleryCleared } from "../src/lib/studio/gallery-index";
 import { ltxEstimateMinutes, ltxSceneTimes, planLtxScenes } from "../src/lib/studio/ltx-scenes";
 import {
@@ -203,6 +205,30 @@ async function main(): Promise<void> {
   assert(unknownCharacters("@man and @dog", people).join() === "dog", "ujęcia: nieopisana postać");
   assert(/voices and the natural sounds/.test(shotPrompt("A film.", 'He says "Hi."')), "ujęcia: głosy zostają");
   assert(!/only sounds/.test(shotPrompt("", "Soft piano music")), "ujęcia: opisana muzyka zostaje");
+
+  // Długi film: scenariusz ze scenami i kilka utworów.
+  const scenario = parseScenario(
+    "**Wygląd filmu:** ciepły film 35 mm\n\n**Postacie:**\n- Jan: starzec z siwą brodą\n\n**Muzyka:** pianino\n\n" +
+      "## Scena 1: Brzeg morza\nMiejsce: skały o świcie\n\n**Ujęcie 1 (6 s):** @Jan idzie plażą.\nKamera z boku.\n\n" +
+      "**Ujęcie 2 (0:06–0:14):** Fale.\n\n## Scena 2: Latarnia\n- Ujęcie 3 – 5 s: Schody."
+  );
+  assert(scenario?.look === "ciepły film 35 mm" && scenario.music === "pianino", "scenariusz: wygląd i muzyka");
+  assert(parseCharacters(scenario.characters).size === 1, "scenariusz: postacie");
+  assert(scenario.scenes.map((s) => s.title).join("|") === "Brzeg morza|Latarnia", "scenariusz: nazwy scen");
+  assert(scenario.scenes[0]!.look === "skały o świcie", "scenariusz: miejsce sceny");
+  assert(
+    scenario.scenes.flatMap((s) => s.shots.map((x) => x.durationSec)).join() === "6,8,5",
+    "scenariusz: czasy ujęć"
+  );
+  assert(scenario.scenes[0]!.shots[0]!.text.includes("Kamera z boku"), "scenariusz: opis w kilku liniach");
+  const huge = parseScenario(Array.from({ length: 130 }, (_, i) => `Ujęcie ${i + 1}: Coś numer ${i + 1}.`).join("\n"));
+  assert(huge?.dropped === 10, "scenariusz: ujęcia ponad limit policzone");
+  const parts10 = planMusic(Array.from({ length: 100 }, (_, i) => ({ durationSec: 6, scene: Math.floor(i / 9) })));
+  assert(parts10.length === 4 && parts10[0]!.at === 0, "muzyka: 10 minut w czterech utworach");
+  assert(parts10.at(-1)!.at + parts10.at(-1)!.seconds === 600, "muzyka: gra do końca filmu");
+  assert(planMusic([{ durationSec: 60 }]).length === 1, "muzyka: krótki film ma jeden utwór");
+  assert(shotPrompt("Look.", "Shot.", "Place.").startsWith("Look. Place. Shot."), "ujęcia: opis sceny w środku");
+
   const music = JSON.stringify(buildMusicWorkflow({ prompt: "warm \"strings\"", bpm: 70, seconds: 33, seed: 5 }));
   assert(!/\{\{[A-Z_]+\}\}/.test(music) && music.includes('warm \\"strings\\", instrumental'), "muzyka: szablon");
 

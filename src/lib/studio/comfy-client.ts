@@ -238,8 +238,8 @@ export async function getQueue(): Promise<unknown> {
   return res.json();
 }
 
-/** Usuwa zadanie z kolejki, a jeśli już liczy, przerywa tylko to jedno. */
-export async function cancelJob(promptId: string): Promise<void> {
+/** Usuwa zadania z kolejki naraz, a jeśli któreś już liczy, przerywa tylko je. */
+export async function cancelJobs(promptIds: string[]): Promise<void> {
   const post = (path: string, body: unknown) =>
     fetchComfy(path, {
       method: "POST",
@@ -247,12 +247,18 @@ export async function cancelJob(promptId: string): Promise<void> {
       body: JSON.stringify(body),
       timeoutMs: 8_000,
     });
-  const removed = await post("/queue", { delete: [promptId] });
-  const stopped = await post("/interrupt", { prompt_id: promptId });
-  if (!removed.ok || !stopped.ok) {
-    throw new Error(`ComfyUI nie anulował zadania (HTTP ${removed.status}/${stopped.status})`);
+  const removed = await post("/queue", { delete: promptIds });
+  if (!removed.ok) throw new Error(`ComfyUI nie anulował zadań (HTTP ${removed.status})`);
+  // Dopiero teraz: po opróżnieniu kolejki na miejsce przerwanego nie wejdzie następne z listy.
+  const { queue_running: running = [] } = (await getQueue()) as { queue_running?: unknown[][] };
+  for (const row of running) {
+    if (!promptIds.includes(String(row[1]))) continue;
+    const stopped = await post("/interrupt", { prompt_id: row[1] });
+    if (!stopped.ok) throw new Error(`ComfyUI nie przerwał zadania (HTTP ${stopped.status})`);
   }
 }
+
+export const cancelJob = (promptId: string): Promise<void> => cancelJobs([promptId]);
 
 export async function getHistory(
   promptId?: string,

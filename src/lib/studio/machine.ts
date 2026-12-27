@@ -4,6 +4,8 @@ export type MachineStats = {
   at: number;
   cpu: { load: number | null; temp: number | null } | null;
   gpu: { load: number; temp: number; memUsedMb: number; memTotalMb: number } | null;
+  /** Co umie worker: 2 = długie filmy (sklejanie partiami, kilka utworów). Starszy tego nie podaje. */
+  film?: number;
 };
 
 const MAX_AGE_MS = 20_000;

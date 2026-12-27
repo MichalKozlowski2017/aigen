@@ -16,10 +16,14 @@ export type ShotFilmRecipe = {
   look: string;
   characters: string;
   versions: number;
+  /** Brak w filmach sprzed podziału na sceny. */
+  scenes?: Array<{ title: string; look: string }>;
   shots: Array<{
     text: string;
     durationSec: number;
     startImage?: string;
+    /** Numer sceny w `scenes`. */
+    scene?: number;
     /** Wersja, która weszła do filmu. */
     take?: { filename: string; subfolder: string; type: string };
   }>;

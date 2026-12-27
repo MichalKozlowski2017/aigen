@@ -6,7 +6,7 @@ import { loadMachineStats } from "./machine";
 import { preparePromptForModel } from "./prompt-boost";
 import { buildRecipe } from "./recipe";
 import { generateBodySchema, type FilmBody, type ShotsBody } from "./schemas";
-import { shotPrompt } from "./shot-film";
+import { planMusic, shotPrompt } from "./shot-film";
 import type { ShotFilmRecipe } from "./types";
 import { persist, shotFilmFilename, type VideoPipelineState } from "./video-pipeline";
 import { buildMusicWorkflow, buildWorkflow, planVideo, resolveSeed, videoSizeForOrientation } from "./workflow-builder";
@@ -16,6 +16,10 @@ import { buildMusicWorkflow, buildWorkflow, planVideo, resolveSeed, videoSizeFor
  * zapasu finał filmu zostawał bez muzyki. Worker ucina nadmiar i sam wycisza końcówkę.
  */
 const MUSIC_SPARE_SEC = 15;
+/** Do tylu ujęć i jednego utworu wystarcza worker sprzed długich filmów. */
+const SHORT_FILM_SHOTS = 10;
+/** Pełne opisy są w `film.shots`; to tylko podpis w galerii. */
+const RECIPE_PROMPT_MAX = 4000;
 
 export type SentTake = { shot: number; promptId: string; seed: number };
 
@@ -31,7 +35,10 @@ const toEnglish = async (prompt: string) =>
 export async function enqueueShots(
   body: ShotsBody
 ): Promise<{ takes: SentTake[]; warnings: string[]; error: unknown }> {
-  const [look, ...texts] = await Promise.all([body.look, ...body.shots.map((s) => s.text)].map(toEnglish));
+  // Ujęcia jednej sceny mają wspólny opis miejsca: tłumaczymy go raz.
+  const places = [...new Set(body.shots.map((s) => s.scene))];
+  const [look, ...rest] = await Promise.all([body.look, ...places, ...body.shots.map((s) => s.text)].map(toEnglish));
+  const texts = rest.slice(places.length);
   const starts = await Promise.all(
     body.shots.map((s) =>
       s.startImage?.trim()
@@ -50,7 +57,7 @@ export async function enqueueShots(
         const parsed = generateBodySchema.parse({
           kind: "video",
           videoEngine: "ltx",
-          prompt: shotPrompt(look!.modelPrompt, texts[shot]!.modelPrompt),
+          prompt: shotPrompt(look!.modelPrompt, texts[shot]!.modelPrompt, rest[places.indexOf(spec.scene)]!.modelPrompt),
           durationSec: spec.durationSec,
           orientation: body.orientation,
           ...size,
@@ -66,17 +73,23 @@ export async function enqueueShots(
   } catch (err) {
     error = err;
   }
-  return { takes, warnings: [...new Set([look!, ...texts].flatMap((b) => b.warnings))], error };
+  return { takes, warnings: [...new Set([look!, ...rest].flatMap((b) => b.warnings))], error };
 }
 
 /** Zleca muzykę i zapisuje plan filmu; resztę robi worker na Legionie (advance_film). */
 export async function startShotFilm(body: FilmBody): Promise<VideoPipelineState> {
-  if (!(await loadMachineStats().catch(() => null))) {
+  const worker = await loadMachineStats().catch(() => null);
+  if (!worker) {
     throw new Error("Worker na laptopie nie działa, a to on skleja film. Uruchom go i spróbuj jeszcze raz.");
+  }
+  const parts = body.music
+    ? planMusic(body.clips.map((c, i) => ({ durationSec: c.durationSec, scene: body.film.shots[i]?.scene })))
+    : [];
+  if ((worker.film ?? 1) < 2 && (body.clips.length > SHORT_FILM_SHOTS || parts.length > 1)) {
+    throw new Error("Worker na laptopie jest w starszej wersji i nie sklei tak długiego filmu. Zaktualizuj go.");
   }
   const seconds = body.clips.reduce((n, c) => n + c.durationSec, 0);
   const size = videoSizeForOrientation("ltx", body.orientation);
-  const seed = resolveSeed(-1);
   const film: ShotFilmRecipe = {
     ...body.film,
     shots: body.film.shots.map((s, i) => {
@@ -99,7 +112,7 @@ export async function startShotFilm(body: FilmBody): Promise<VideoPipelineState>
       ...buildRecipe(
         {
           kind: "video",
-          prompt: body.film.shots.map((s) => s.text.trim()).join("\n\n"),
+          prompt: body.film.shots.map((s) => s.text.trim()).join("\n\n").slice(0, RECIPE_PROMPT_MAX),
           ...size,
           durationSec: seconds,
           orientation: body.orientation,
@@ -128,8 +141,18 @@ export async function startShotFilm(body: FilmBody): Promise<VideoPipelineState>
   try {
     if (body.music) {
       const prompt = (await toEnglish(body.music.prompt)).modelPrompt;
-      const graph = buildMusicWorkflow({ prompt, bpm: body.music.bpm, seconds: seconds + MUSIC_SPARE_SEC, seed });
-      state.currentPromptId = (await enqueuePrompt(graph, body.clientId)).promptId;
+      const tracks: Array<{ promptId: string; at: number; seconds: number }> = [];
+      for (const part of parts) {
+        const graph = buildMusicWorkflow({
+          prompt,
+          bpm: body.music.bpm,
+          seconds: part.seconds + MUSIC_SPARE_SEC,
+          seed: resolveSeed(-1),
+        });
+        tracks.push({ ...part, promptId: (await enqueuePrompt(graph, body.clientId)).promptId });
+      }
+      state.currentPromptId = tracks.at(-1)!.promptId;
+      if (tracks.length > 1) state.film!.musicParts = tracks;
     }
     state.advancingUntil = undefined;
     await persist(state);
