@@ -40,6 +40,14 @@ Przesuwa długie filmy **Wan 2.2** (odcinki po 81 klatek) bez przeglądarki: po 
 - Worker zapisuje w metrykach `film: 2`. Bez tego panel nie przyjmie długiego filmu, więc przy zmianach najpierw podmień workera, potem wdróż panel.
 - Test: `python scripts\aigen-queue-worker.py --smoke` (2 odcinki po 17 klatek).
 
+## Tłumacz (Bielik)
+
+`aigen_translate/` to rozszerzenie ComfyUI, które tłumaczy opisy PL → EN Bielikiem 11B v3 z lokalnej Ollamy. Skopiuj folder do `ComfyUI\custom_nodes\` i zrestartuj ComfyUI. Panel woła `/aigen/translate` pod `COMFYUI_URL`, więc Ollama nie musi być dostępna z internetu.
+
+- Model: `ollama pull SpeakLeash/bielik-11b-v3.0-instruct:Q4_K_M` (6,7 GB, Apache 2.0). Inny: zmienna `AIGEN_TRANSLATE_MODEL`.
+- Gdy ComfyUI generuje, Bielik liczy na procesorze (wolniej, ale nie zabiera pamięci karty).
+- Gdy laptop, Ollama albo rozszerzenie nie działa, panel używa MyMemory.
+
 ## Galeria po restarcie
 
 `/history` Comfy jest puste po restarcie. Trwały indeks:

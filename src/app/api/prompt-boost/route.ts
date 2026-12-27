@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStudioApiAuth } from "@/lib/studio/api-auth";
+import { PROMPT_MAX } from "@/lib/studio/defaults";
 import { preparePromptForModel } from "@/lib/studio/prompt-boost";
 import { PROMPT_STYLE_IDS } from "@/lib/studio/prompt-styles";
 
 export const dynamic = "force-dynamic";
 
+/** Długi opis tłumaczy Bielik na Legionie, a to może potrwać. */
+export const maxDuration = 300;
+
 const bodySchema = z.object({
-  prompt: z.string().max(4000).default(""),
+  prompt: z.string().max(PROMPT_MAX).default(""),
   negativePrompt: z.string().max(4000).optional().default(""),
   kind: z.enum(["image", "video"]).optional().default("image"),
   /** flux3 | moss | flux2 | ltx | wan */

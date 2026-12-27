@@ -1,3 +1,4 @@
+import { PROMPT_MAX } from "@/lib/studio/defaults";
 import { SHOT_LIMITS, clampShotSec, fillCharacters, parseCharacters, splitScript } from "@/lib/studio/shot-film";
 import type { Scenario } from "@/lib/studio/scenario";
 import type { Recipe } from "@/lib/studio/types";
@@ -63,7 +64,6 @@ export const LOOK_MAX = 2000;
 export const CHARACTERS_MAX = 8000;
 export const MUSIC_MAX = 1000;
 export const SCENE_TITLE_MAX = 120;
-const SHOT_TEXT_MAX = 4000;
 
 const newId = () => crypto.randomUUID().slice(0, 8);
 
@@ -160,7 +160,7 @@ export function projectFromScenario(scenario: Scenario, old: ShotProject): ShotP
     music: (scenario.music || (fresh ? old.music : "")).slice(0, MUSIC_MAX),
     scenes,
     shots: scenario.scenes.flatMap((s, i) =>
-      s.shots.map((shot) => newShot(scenes[i]!.id, shot.text.slice(0, SHOT_TEXT_MAX), shot.durationSec))
+      s.shots.map((shot) => newShot(scenes[i]!.id, shot.text.slice(0, PROMPT_MAX), shot.durationSec))
     ),
   };
 }

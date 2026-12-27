@@ -54,10 +54,11 @@ export async function enqueueShots(
       for (const [shot, spec] of body.shots.entries()) {
         const seed = resolveSeed(-1);
         // Dosłownie: rozwijanie opisu dopisywałoby każdemu ujęciu inne szczegóły tej samej postaci.
-        const parsed = generateBodySchema.parse({
+        // Gotowy opis wstawiamy po sprawdzeniu: z wyglądem, miejscem i postaciami bywa dłuższy niż PROMPT_MAX.
+        const checked = generateBodySchema.parse({
           kind: "video",
           videoEngine: "ltx",
-          prompt: shotPrompt(look!.modelPrompt, texts[shot]!.modelPrompt, rest[places.indexOf(spec.scene)]!.modelPrompt),
+          prompt: "shot",
           durationSec: spec.durationSec,
           orientation: body.orientation,
           ...size,
@@ -65,6 +66,10 @@ export async function enqueueShots(
           upsample: false,
           startImage: starts[shot],
         });
+        const parsed = {
+          ...checked,
+          prompt: shotPrompt(look!.modelPrompt, texts[shot]!.modelPrompt, rest[places.indexOf(spec.scene)]!.modelPrompt),
+        };
         const { workflow } = await buildWorkflow(parsed);
         const sent = await enqueuePrompt(workflow, body.clientId, buildRecipe(parsed, "ltx"));
         takes.push({ shot, promptId: sent.promptId, seed });

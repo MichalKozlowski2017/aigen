@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROMPT_MAX } from "./defaults";
 import { IMAGE_DIMENSION_MAX } from "./image-presets";
 import { PROMPT_STYLE_IDS } from "./prompt-styles";
 import { SHOT_LIMITS } from "./shot-film";
@@ -9,10 +10,10 @@ export const CLIENT_ID_PATTERN = /^aigen-[a-z0-9-]{8,64}$/;
 
 export const generateBodySchema = z.object({
   kind: z.enum(["image", "video"]).default("image"),
-  prompt: z.string().min(1).max(4000),
+  prompt: z.string().min(1).max(PROMPT_MAX),
   negativePrompt: z.string().max(4000).optional().default(""),
   /** LTX-2.5 powyżej 30 s: opisy kolejnych scen (pierwszą opisuje prompt). */
-  scenes: z.array(z.string().trim().min(1).max(4000)).max(2).optional(),
+  scenes: z.array(z.string().trim().min(1).max(PROMPT_MAX)).max(2).optional(),
   /** Silnik obrazu. Formularz wideo go nie ma, więc puste = brak wyboru. */
   model: z.preprocess(
     (value) => (value === "" ? undefined : value),
@@ -111,7 +112,7 @@ export const shotsBodySchema = z.object({
     .array(
       z.object({
         /** Z wstawionymi opisami postaci, dlatego dłuższy niż pole w formularzu. */
-        text: z.string().trim().min(1).max(12_000),
+        text: z.string().trim().min(1).max(PROMPT_MAX * 3),
         /** Miejsce i światło sceny, do której należy ujęcie. */
         scene: z.string().max(2000).optional().default(""),
         durationSec: shotSec,
@@ -138,7 +139,7 @@ export const filmBodySchema = z.object({
     shots: z
       .array(
         z.object({
-          text: z.string().max(12_000),
+          text: z.string().max(PROMPT_MAX),
           durationSec: shotSec,
           startImage: z.string().max(500).optional(),
           scene: z.number().int().min(0).max(SHOT_LIMITS.maxShots).optional(),

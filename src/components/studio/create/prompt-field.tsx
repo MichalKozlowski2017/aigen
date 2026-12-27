@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef } from "react";
+import { PROMPT_MAX } from "@/lib/studio/defaults";
 
 /** Pole opisu: rośnie z tekstem, Cmd/Ctrl+Enter uruchamia generowanie. */
 export function PromptField({
@@ -10,7 +11,7 @@ export function PromptField({
   label,
   placeholder,
   compact = false,
-  maxLength = 4000,
+  maxLength = PROMPT_MAX,
   error,
   inputRef,
   children,

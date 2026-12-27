@@ -5,12 +5,13 @@
  * FLUX 3 i LTX-2.5 rozpisują prompt same (upsampler w ComfyUI) — dostają tylko tłumaczenie.
  * Obraz: style zaznaczone w panelu (prompt-styles) dochodzą po tłumaczeniu.
  * MOSS / Flux.2: dopisek jakości, gdy nie wybrano stylu. Wan 2.2: guard kamery + negatyw Wan.
- * Bez płatnego klucza: MyMemory (public). Opcjonalnie LibreTranslate (self-host)
- * lub OpenAI, gdy jest OPENAI_API_KEY. Translate fail → oryginał + warning.
+ * Tłumaczy Bielik na Legionie (scripts/legion/aigen_translate), a gdy nie odpowiada: OpenAI
+ * i LibreTranslate, jeśli są ustawione, na końcu darmowe MyMemory. Translate fail → oryginał + warning.
  * Wideo: guard static camera / medium shot + negatyw (hands / zoom / shake).
  */
 
 import { unstable_cache } from "next/cache";
+import { getComfyUrlAsync } from "./config";
 import {
   DEFAULT_WAN_NEGATIVE,
   VIDEO_CAMERA_GUARD,
@@ -31,7 +32,7 @@ export type PromptBoostResult = {
   negativeTranslated: boolean;
   boosted: boolean;
   detectedPolish: boolean;
-  provider: "none" | "passthrough" | "mymemory" | "libretranslate" | "openai";
+  provider: "none" | "passthrough" | "bielik" | "mymemory" | "libretranslate" | "openai";
   warnings: string[];
 };
 
@@ -141,49 +142,78 @@ function chunkForMyMemory(text: string, maxLen = 450): string[] {
   return parts;
 }
 
-async function translateMyMemory(text: string): Promise<string> {
-  const chunks = chunkForMyMemory(text);
-  const out: string[] = [];
-  for (const chunk of chunks) {
-    const url = new URL("https://api.mymemory.translated.net/get");
-    url.searchParams.set("q", chunk);
-    url.searchParams.set("langpair", "pl|en");
-    const email = process.env.MYMEMORY_EMAIL?.trim();
-    if (email) url.searchParams.set("de", email);
+async function translateMyMemoryChunk(chunk: string): Promise<string> {
+  const url = new URL("https://api.mymemory.translated.net/get");
+  url.searchParams.set("q", chunk);
+  url.searchParams.set("langpair", "pl|en");
+  const email = process.env.MYMEMORY_EMAIL?.trim();
+  if (email) url.searchParams.set("de", email);
 
-    const res = await fetch(url.toString(), {
-      method: "GET",
-      signal: AbortSignal.timeout(12_000),
-      next: { revalidate: 0 },
-    });
-    if (!res.ok) {
-      throw new Error(`MyMemory HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as {
-      responseStatus?: number | string;
-      responseData?: { translatedText?: string };
-      responseDetails?: string;
-    };
-    const status = Number(data.responseStatus);
-    if (status !== 200 || !data.responseData?.translatedText) {
-      throw new Error(
-        data.responseDetails || `MyMemory status ${data.responseStatus}`
-      );
-    }
-    out.push(data.responseData.translatedText.trim());
+  const res = await fetch(url.toString(), {
+    method: "GET",
+    signal: AbortSignal.timeout(12_000),
+    next: { revalidate: 0 },
+  });
+  if (!res.ok) {
+    throw new Error(`MyMemory HTTP ${res.status}`);
   }
-  return out.join(" ").trim();
+  const data = (await res.json()) as {
+    responseStatus?: number | string;
+    responseData?: { translatedText?: string };
+    responseDetails?: string;
+  };
+  const status = Number(data.responseStatus);
+  if (status !== 200 || !data.responseData?.translatedText) {
+    throw new Error(data.responseDetails || `MyMemory status ${data.responseStatus}`);
+  }
+  return data.responseData.translatedText.trim();
 }
 
 /**
  * Zapamiętane tłumaczenia (wspólne dla instancji na Vercelu), bo darmowy limit
- * MyMemory szybko się kończy. Błędy nie są zapamiętywane.
+ * MyMemory szybko się kończy. Osobno dla każdego kawałka: poprawka na końcu długiego
+ * opisu nie tłumaczy od nowa jego początku. Błędy nie są zapamiętywane.
  */
-const translateMyMemoryCached = unstable_cache(
-  translateMyMemory,
-  ["mymemory-pl-en"],
-  { revalidate: 60 * 60 * 24 * 30 }
-);
+const translateMyMemoryCached = unstable_cache(translateMyMemoryChunk, ["mymemory-pl-en-chunk"], {
+  revalidate: 60 * 60 * 24 * 30,
+});
+
+/** Tyle kawałków tłumaczymy naraz. */
+const MYMEMORY_PARALLEL = 5;
+
+async function translateMyMemory(text: string): Promise<string> {
+  const chunks = chunkForMyMemory(text);
+  const out: string[] = [];
+  for (let i = 0; i < chunks.length; i += MYMEMORY_PARALLEL) {
+    out.push(...(await Promise.all(chunks.slice(i, i + MYMEMORY_PARALLEL).map((c) => translateMyMemoryCached(c)))));
+  }
+  return out.join(" ").trim();
+}
+
+/** Tyle czekamy na Bielika; zostaje czas na zapasowego tłumacza przed limitem Vercela (300 s). */
+const BIELIK_TIMEOUT_MS = 200_000;
+
+/** Rozszerzenie ComfyUI na Legionie. Samo dzieli długi tekst i pamięta gotowe kawałki. */
+async function translateBielik(text: string): Promise<string> {
+  const url = `${(await getComfyUrlAsync()).replace(/\/$/, "")}/aigen/translate`;
+  // Najpierw szybkie pytanie, żeby wyłączony laptop nie wstrzymywał panelu na minuty.
+  const ready = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+  if (!ready.ok) throw new Error(`Bielik HTTP ${ready.status}`);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(BIELIK_TIMEOUT_MS),
+  });
+  const data = (await res.json().catch(() => null)) as { ok?: boolean; text?: string; error?: string } | null;
+  if (!res.ok || !data?.ok || !data.text?.trim()) throw new Error(data?.error || `Bielik HTTP ${res.status}`);
+  return data.text.trim();
+}
+
+const translateBielikCached = unstable_cache(translateBielik, ["bielik-pl-en"], {
+  revalidate: 60 * 60 * 24 * 30,
+});
 
 async function translateLibre(text: string): Promise<string> {
   const base =
@@ -268,8 +298,8 @@ export type TranslateOutcome = {
 };
 
 /**
- * Tłumaczy PL→EN. Kolejność: OpenAI (jeśli klucz) → LibreTranslate (jeśli URL/klucz)
- * → MyMemory. Błąd → oryginał + warning.
+ * Tłumaczy PL→EN. Kolejność: Bielik na Legionie → OpenAI (jeśli klucz)
+ * → LibreTranslate (jeśli URL/klucz) → MyMemory. Błąd → oryginał + warning.
  */
 export async function translatePlToEn(
   text: string,
@@ -289,6 +319,10 @@ export async function translatePlToEn(
   const attempts: Array<() => Promise<{ text: string; provider: PromptBoostResult["provider"] }>> =
     [];
 
+  attempts.push(async () => ({
+    text: await translateBielikCached(trimmed),
+    provider: "bielik",
+  }));
   if (preferOpenAI) {
     attempts.push(async () => ({
       text: await translateOpenAI(trimmed, kind),
@@ -302,7 +336,7 @@ export async function translatePlToEn(
     }));
   }
   attempts.push(async () => ({
-    text: await translateMyMemoryCached(trimmed),
+    text: await translateMyMemory(trimmed),
     provider: "mymemory",
   }));
 
