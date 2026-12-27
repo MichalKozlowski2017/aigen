@@ -25,13 +25,8 @@ export async function POST(request: Request) {
   try {
     const { takes, warnings, error } = await enqueueShots(parsed.data);
     if (takes.length === 0) return comfyErrorResponse(error);
-    return NextResponse.json({
-      ok: true,
-      takes,
-      warnings: error
-        ? [...warnings, `Laptop przyjął ${takes.length} z ${parsed.data.shots.length * parsed.data.versions} zadań.`]
-        : warnings,
-    });
+    // Dalszych partii strona wtedy nie wysyła i sama mówi, ile zadań weszło z całości.
+    return NextResponse.json({ ok: true, takes, warnings, complete: !error });
   } catch (err) {
     return comfyErrorResponse(err);
   }

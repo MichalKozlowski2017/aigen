@@ -110,14 +110,17 @@ export const shotsBodySchema = z.object({
   shots: z
     .array(
       z.object({
-        text: z.string().trim().min(1).max(4000),
+        /** Z wstawionymi opisami postaci, dlatego dłuższy niż pole w formularzu. */
+        text: z.string().trim().min(1).max(12_000),
+        /** Miejsce i światło sceny, do której należy ujęcie. */
+        scene: z.string().max(2000).optional().default(""),
         durationSec: shotSec,
         startImage: z.string().max(500).optional(),
         startImageSource: fileRefSchema.optional(),
       })
     )
     .min(1)
-    .max(SHOT_LIMITS.maxShots),
+    .max(SHOT_LIMITS.batch),
   clientId: z.string().regex(CLIENT_ID_PATTERN),
 });
 
@@ -129,19 +132,25 @@ export const filmBodySchema = z.object({
   orientation: shotOrientation,
   film: z.object({
     look: z.string().max(2000),
-    characters: z.string().max(4000),
+    characters: z.string().max(8000),
     versions: z.number().int(),
+    scenes: z.array(z.object({ title: z.string().max(500), look: z.string().max(2000) })).max(SHOT_LIMITS.maxShots).optional(),
     shots: z
       .array(
         z.object({
-          text: z.string().max(4000),
+          text: z.string().max(12_000),
           durationSec: shotSec,
           startImage: z.string().max(500).optional(),
+          scene: z.number().int().min(0).max(SHOT_LIMITS.maxShots).optional(),
         })
       )
       .max(SHOT_LIMITS.maxShots),
   }),
   clientId: z.string().regex(CLIENT_ID_PATTERN),
+});
+
+export const cancelBodySchema = z.object({
+  ids: z.array(z.string().min(1).max(100)).min(1).max(SHOT_LIMITS.maxShots * SHOT_LIMITS.maxVersions * 2),
 });
 
 export type GenerateBody = z.infer<typeof generateBodySchema>;

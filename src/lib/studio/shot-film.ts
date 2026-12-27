@@ -1,13 +1,16 @@
 /**
  * Film z osobnych ujęć: każde ujęcie to zwykłe zadanie LTX-2.5, a gotowe klipy skleja worker
- * na Legionie ostrymi cięciami i podkłada pod nie jedną muzykę.
+ * na Legionie ostrymi cięciami i podkłada pod nie muzykę.
  * W jednym długim przejściu model gubi pozy i twarze (test: output/2026-12-24-wady-wideo).
  */
 export const SHOT_LIMITS = {
   minSec: 3,
   maxSec: 12,
   defaultSec: 6,
-  maxShots: 10,
+  /** Film ok. 10 minut po 5–6 s na ujęcie. */
+  maxShots: 120,
+  /** Tyle zadań w jednym zleceniu: przyjęcie jednego przez tunel trwa ok. sekundy. */
+  batch: 10,
   maxVersions: 3,
   defaultVersions: 2,
 } as const;
@@ -56,7 +59,7 @@ export function fillCharacters(text: string, characters: Map<string, string>): s
 }
 
 /** Cięcie zapisane w scenariuszu, zawsze na początku zdania: „A hard cut transitions to…”, „Cut to:”. */
-const CUT = /(^|[.!?"”)\n])\s*(?:a\s+)?(?:(?:hard|sharp|quick|smash|jump|match)\s+)?cuts?\s+(?:transitions?\s+)?to\s*:?\s+/gi;
+export const CUT = /(^|[.!?"”)\n])\s*(?:a\s+)?(?:(?:hard|sharp|quick|smash|jump|match)\s+)?cuts?\s+(?:transitions?\s+)?to\s*:?\s+/gi;
 
 export const countCuts = (script: string): number => [...script.matchAll(CUT)].length;
 
@@ -92,18 +95,57 @@ export const mentionsMusic = (text: string): boolean =>
   /\b(music|melod|song|soundtrack|muzyk|piosenk)/i.test(text);
 
 /**
- * Składa opis dla modelu: wygląd filmu, ujęcie i zdanie o dźwięku. Muzyka jest wspólna
+ * Składa opis dla modelu: wygląd filmu, miejsce sceny, ujęcie i zdanie o dźwięku. Muzyka jest wspólna
  * dla całego filmu, więc samo ujęcie dostaje ją tylko wtedy, gdy ktoś ją w nim opisał.
  */
-export function shotPrompt(look: string, text: string): string {
+export function shotPrompt(look: string, text: string, scene = ""): string {
   const sound = mentionsMusic(text)
     ? ""
     : /["“„]/.test(text)
       ? "The only sounds are the voices and the natural sounds of the scene."
       : "The only sounds are the natural sounds of the scene.";
   const sentence = (s: string) => (/[.!?"”]$/.test(s) ? s : `${s}.`);
-  return [look, text, sound].map((s) => s.trim()).filter(Boolean).map(sentence).join(" ");
+  return [look, scene, text, sound].map((s) => s.trim()).filter(Boolean).map(sentence).join(" ");
 }
 
 /** Zmierzone na Legionie 2026-12-24 w 768×1152: 4 s → 43 s, 6 s → 62 s, wczytanie modelu 22 s. */
 export const shotsEstimateMs = (seconds: number): number => (22 + 10.5 * seconds) * 1000;
+
+/** Do tej długości wystarcza jeden utwór. */
+const MUSIC_ONE_SEC = 180;
+const MUSIC_PART_SEC = 150;
+/** Na tyle sekund sąsiednie utwory na siebie nachodzą. */
+export const MUSIC_CROSSFADE_SEC = 3;
+
+/**
+ * Długi film dostaje kilka utworów z tego samego opisu. Zmiana wypada na cięciu, najchętniej
+ * na granicy scen, bo tam nikogo nie dziwi.
+ */
+export function planMusic(shots: Array<{ durationSec: number; scene?: number }>): Array<{ at: number; seconds: number }> {
+  const total = shots.reduce((n, s) => n + s.durationSec, 0);
+  if (total <= MUSIC_ONE_SEC) return [{ at: 0, seconds: total }];
+  const cuts: Array<{ at: number; border: boolean }> = [];
+  let at = 0;
+  shots.forEach((s, i) => {
+    if (i > 0) cuts.push({ at, border: s.scene !== shots[i - 1]!.scene });
+    at += s.durationSec;
+  });
+  const parts = Math.ceil(total / MUSIC_PART_SEC);
+  const starts = [0];
+  for (let i = 1; i < parts; i += 1) {
+    const target = (total * i) / parts;
+    const cost = (c: { at: number; border: boolean }) => Math.abs(c.at - target) - (c.border ? 30 : 0);
+    starts.push(cuts.reduce((best, c) => (cost(c) < cost(best) ? c : best)).at);
+  }
+  return starts.map((start, i) => ({
+    at: start,
+    seconds: (i + 1 < starts.length ? starts[i + 1]! + MUSIC_CROSSFADE_SEC : total) - start,
+  }));
+}
+
+/** „45 s”, „9 min 20 s”. */
+export function filmLength(seconds: number): string {
+  const min = Math.floor(seconds / 60);
+  const sec = Math.round(seconds % 60);
+  return [min ? `${min} min` : "", sec || !min ? `${sec} s` : ""].filter(Boolean).join(" ");
+}

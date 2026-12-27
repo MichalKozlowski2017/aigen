@@ -12,7 +12,8 @@ const MARKER = '"aigenRecipe"';
 /** Starsze pliki: sam graf ComfyUI zapisany w metadanych. */
 const WORKFLOW_START = /\{"[\w:]+": ?\{"(?:inputs|class_type)"/;
 const HEAD_BYTES = 128 * 1024;
-const TAIL_BYTES = 256 * 1024;
+/** Przepis długiego filmu ze 120 ujęciami ma do ok. 100 KB, a leży na samym końcu pliku. */
+const TAIL_BYTES = 512 * 1024;
 
 type RecipeSource = {
   kind: "image" | "video";

@@ -10,6 +10,7 @@ export function PromptField({
   label,
   placeholder,
   compact = false,
+  maxLength = 4000,
   error,
   inputRef,
   children,
@@ -21,6 +22,7 @@ export function PromptField({
   placeholder: string;
   /** Telefon: niższe pole, etykieta tylko dla czytników. */
   compact?: boolean;
+  maxLength?: number;
   error?: string | null;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   children?: React.ReactNode;
@@ -59,7 +61,7 @@ export function PromptField({
         ref={ref}
         value={value}
         rows={compact ? 2 : 4}
-        maxLength={4000}
+        maxLength={maxLength}
         placeholder={placeholder}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-err` : undefined}
@@ -77,8 +79,8 @@ export function PromptField({
           {error}
         </p>
       ) : null}
-      {value.length > 3600 ? (
-        <p className="tnum mt-1 text-xs text-ink-2">{value.length} / 4000 znaków</p>
+      {value.length > maxLength * 0.9 ? (
+        <p className="tnum mt-1 text-xs text-ink-2">{value.length} / {maxLength} znaków</p>
       ) : null}
       {children}
     </div>

@@ -12,7 +12,8 @@ export const GALLERY_INDEX_FILENAME = "aigen-gallery-index.json";
  * po restarcie dopisuje stare filmy z nową datą. Usunięcie pliku przywraca listę.
  */
 export const GALLERY_CLEARED_FILENAME = "aigen-gallery-cleared.json";
-const GALLERY_INDEX_MAX = 200;
+/** Jeden długi film to nawet 240 klipów. Ta sama liczba jest w workerze. */
+const GALLERY_INDEX_MAX = 1000;
 const INDEX_VERSION = 1;
 /** Krótki cache odczytu indeksu (Vercel + tunel) — unikaj /view na każdy filtr UI. */
 const INDEX_CACHE_TTL_MS = 15_000;

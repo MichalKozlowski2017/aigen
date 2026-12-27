@@ -120,6 +120,7 @@ export function formatElapsed(ms: number): string {
 export function formatDuration(ms: number): string {
   if (ms < 950) return "<1 s";
   const s = Math.round(ms / 1000);
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} min`;
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
 }
 
